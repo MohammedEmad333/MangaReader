@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -137,6 +138,7 @@ internal fun ChallengeWebViewScreen(
     // never the URL the screen was opened with.
     var currentPageUrl by remember(url) { mutableStateOf<String?>(null) }
     var blockedNavigation by remember(url) { mutableStateOf<String?>(null) }
+    var loadFailure by remember(url) { mutableStateOf<String?>(null) }
 
     // The renderer is a separate process and can die under us. Its WebView is
     // then unusable; the screen says so and offers a fresh one.
@@ -191,6 +193,7 @@ internal fun ChallengeWebViewScreen(
                 if (v == null || v !== holder.view) return
                 currentPageUrl = pageUrl
                 browserPageReady = false
+                loadFailure = null
                 if (ChallengeNavigationPolicy.maySyncSession(expectedHost, pageUrl)) {
                     mainFrameHttpStatusCode = 200
                 }
@@ -212,6 +215,17 @@ internal fun ChallengeWebViewScreen(
                 ) {
                     mainFrameHttpStatusCode = errorResponse?.statusCode ?: 599
                 }
+            }
+
+            // Network-level failures (DNS, refused connection, TLS, offline)
+            // never reach onReceivedHttpError. Without this, Chromium's own
+            // "site can't be reached" page finished loading with the
+            // optimistic 200 from onPageStarted and was accepted as the site.
+            override fun onReceivedError(v: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                if (v == null || v !== holder.view || request?.isForMainFrame != true) return
+                mainFrameHttpStatusCode = MAIN_FRAME_NETWORK_ERROR
+                browserPageReady = false
+                loadFailure = error?.description?.toString()?.takeIf { it.isNotBlank() } ?: "network error"
             }
 
             override fun onPageFinished(v: WebView?, finishedUrl: String?) {
@@ -332,6 +346,7 @@ internal fun ChallengeWebViewScreen(
                         } else if (!clearancePresent && !browserPageReady) {
                             mainFrameHttpStatusCode = 0
                             blockedNavigation = null
+                            loadFailure = null
                             holder.view?.reload()
                         }
                     },
@@ -352,8 +367,9 @@ internal fun ChallengeWebViewScreen(
                 rendererDied -> "The browser view stopped unexpectedly. Tap Reload page to try again."
                 solved -> "Browser session synced — returning to Yomu…"
                 clearancePresent -> "Cloudflare clearance received. Returning automatically."
-                browserPageReady -> "The series page loaded successfully. Syncing its cookies and browser identity with Yomu..."
                 blockedNavigation != null -> blockedNavigation.orEmpty()
+                loadFailure != null -> "The page could not be loaded ($loadFailure). Check your connection, then tap Reload page."
+                browserPageReady -> "The series page loaded successfully. Syncing its cookies and browser identity with Yomu..."
                 shownHost != expectedHost.lowercase() &&
                     !isSameHostOrSubdomain(expectedHost, shownHost) ->
                     "This page is on $shownHost, not $expectedHost. Its session will not be used."
@@ -362,7 +378,7 @@ internal fun ChallengeWebViewScreen(
             },
             style = MaterialTheme.typography.bodySmall,
             color = when {
-                rendererDied || blockedNavigation != null -> MaterialTheme.colorScheme.error
+                rendererDied || blockedNavigation != null || loadFailure != null -> MaterialTheme.colorScheme.error
                 solved || clearancePresent || browserPageReady -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },

@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import android.view.View
@@ -110,5 +111,16 @@ class ChallengeWebViewDeviceTest {
         assertTrue(!sameSite)
         rule.waitForIdle()
         rule.onNodeWithText("Blocked", substring = true).assertExists()
+    }
+
+    /** The test host never resolves: the WebView shows Chromium's error page. */
+    @Test fun unreachableSiteIsNotReportedAsLoaded() {
+        var solved = false
+        rule.setContent { ChallengeWebViewScreen(url = url, onSolved = { solved = true }, onBack = {}) }
+        rule.waitUntil(timeoutMillis = 20_000) {
+            rule.onAllNodesWithText("could not be loaded", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("loaded successfully", substring = true).assertDoesNotExist()
+        assertTrue(!solved)
     }
 }
