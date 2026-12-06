@@ -142,4 +142,26 @@ class AndroidCookieJarTest {
         val domains = directives.mapNotNull { d -> d.split("; ").firstOrNull { it.startsWith("Domain=") } }.toSet()
         assertEquals(setOf("Domain=a.b.example.com", "Domain=b.example.com", "Domain=example.com"), domains)
     }
+
+    @Test fun directivesUseInjectedPublicSuffixRules() {
+        // As the real list would answer for a multi-label public suffix.
+        val directives = AndroidCookieJar.expiryDirectives(
+            "https://x.site.co.uk/".toHttpUrl(), "n", 0, registrableDomain = { "site.co.uk" },
+        )
+        val domains = directives.mapNotNull { d -> d.split("; ").firstOrNull { it.startsWith("Domain=") } }.toSet()
+        assertEquals(setOf("Domain=x.site.co.uk", "Domain=site.co.uk"), domains)
+    }
+
+    @Test fun unknownRegistrableDomainFallsBackToHostOnly() {
+        val directives = AndroidCookieJar.expiryDirectives(
+            "https://a.example.com/".toHttpUrl(), "n", 0, registrableDomain = { null },
+        )
+        assertTrue(directives.none { it.contains("Domain=") })
+    }
+
+    @Test fun registrableDomainNeverThrows() {
+        // On the JVM the public suffix resource is absent; on a device it is
+        // present. Either way a usable answer comes back.
+        assertEquals("example.com", AndroidCookieJar.registrableDomainOf("https://a.b.example.com/".toHttpUrl()))
+    }
 }

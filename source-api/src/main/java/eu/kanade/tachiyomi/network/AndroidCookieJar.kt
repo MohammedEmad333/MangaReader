@@ -105,11 +105,16 @@ class AndroidCookieJar internal constructor(
          * immediately; a positive value is passed through unchanged for callers
          * that use this to shorten a cookie's lifetime.
          */
-        fun expiryDirectives(url: HttpUrl, name: String, maxAge: Int): List<String> {
+        fun expiryDirectives(
+            url: HttpUrl,
+            name: String,
+            maxAge: Int,
+            registrableDomain: (HttpUrl) -> String? = ::registrableDomainOf,
+        ): List<String> {
             val host = url.host
             val paths = linkedSetOf("/", defaultPath(url))
             val domains = buildList {
-                val top = url.topPrivateDomain()
+                val top = registrableDomain(url)
                 if (top != null && !isIpAddress(host)) {
                     var candidate = host
                     while (true) {
@@ -131,6 +136,18 @@ class AndroidCookieJar internal constructor(
                 }
             }
         }
+
+        /**
+         * The registrable domain ("eTLD+1") of [url], from OkHttp's public
+         * suffix list. If that list cannot be loaded, fall back to the last two
+         * labels: an expiry directive for a public suffix such as `co.uk` is
+         * simply ignored by CookieManager, so over-reaching is harmless, while
+         * throwing here would leave the cookie in place.
+         */
+        internal fun registrableDomainOf(url: HttpUrl): String? =
+            runCatching { url.topPrivateDomain() }.getOrElse {
+                url.host.split('.').takeLast(2).takeIf { it.size == 2 }?.joinToString(".")
+            }
 
         /** RFC 6265 §5.1.4 default-path for a URL. */
         private fun defaultPath(url: HttpUrl): String {

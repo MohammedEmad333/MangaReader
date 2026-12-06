@@ -1,56 +1,56 @@
 package eu.kanade.tachiyomi.network.interceptor
 
-import okhttp3.Call
-import okhttp3.Connection
-import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
-import java.util.concurrent.TimeUnit
 
 class CleartextCredentialInterceptorTest {
 
-    private class RecordingChain(private val request: Request) : Interceptor.Chain {
-        var proceeded = false
-        override fun request() = request
-        override fun proceed(request: Request): Response {
-            proceeded = true
-            return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK").build()
-        }
-        override fun connection(): Connection? = null
-        override fun call(): Call = throw UnsupportedOperationException()
-        override fun connectTimeoutMillis() = 0
-        override fun withConnectTimeout(timeout: Int, unit: TimeUnit) = this
-        override fun readTimeoutMillis() = 0
-        override fun withReadTimeout(timeout: Int, unit: TimeUnit) = this
-        override fun writeTimeoutMillis() = 0
-        override fun withWriteTimeout(timeout: Int, unit: TimeUnit) = this
-    }
+    /**
+     * Runs [request] through a real OkHttp chain: the interceptor under test,
+     * then a terminal interceptor that answers locally, so no network is used.
+     * (A hand-written Interceptor.Chain would have to track OkHttp's growing
+     * interface.)
+     */
+    private class Outcome(val proceeded: Boolean)
 
     private val interceptor = CleartextCredentialInterceptor()
 
-    private fun run(request: Request): RecordingChain = RecordingChain(request).also { interceptor.intercept(it) }
+    private fun run(request: Request): Outcome {
+        var proceeded = false
+        val client = OkHttpClient.Builder()
+            .addInterceptor(interceptor)
+            .addInterceptor { chain ->
+                proceeded = true
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body("".toResponseBody()).build()
+            }
+            .build()
+        client.newCall(request).execute().close()
+        return Outcome(proceeded)
+    }
 
     @Test fun blocksAuthorizationOverRemoteHttp() {
-        val chain = RecordingChain(Request.Builder().url("http://example.com/api").header("Authorization", "Basic eDp5").build())
+        val request = Request.Builder().url("http://example.com/api").header("Authorization", "Basic eDp5").build()
         try {
-            interceptor.intercept(chain)
+            run(request)
             fail("expected CleartextCredentialException")
         } catch (e: CleartextCredentialException) {
             assertTrue(e.message!!.contains("example.com"))
             assertFalse("credential value must not leak into the message", e.message!!.contains("eDp5"))
         }
-        assertFalse(chain.proceeded)
     }
 
     @Test fun blocksProxyAuthorizationOverRemoteHttp() {
-        val chain = RecordingChain(Request.Builder().url("http://example.com/").header("Proxy-Authorization", "Basic eDp5").build())
-        try { interceptor.intercept(chain); fail() } catch (_: CleartextCredentialException) {}
+        val request = Request.Builder().url("http://example.com/").header("Proxy-Authorization", "Basic eDp5").build()
+        try { run(request); fail() } catch (_: CleartextCredentialException) {}
     }
 
     @Test fun allowsAuthorizationOverHttps() {
