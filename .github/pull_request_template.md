@@ -4,8 +4,9 @@ Describe what changed and why.
 
 ## Validation
 
-- [ ] `gradle testDebugUnitTest`
-- [ ] `gradle assembleDebug`
+- [ ] `./gradlew testDebugUnitTest`
+- [ ] `./gradlew assembleDebug`
+- [ ] `./gradlew assemblePreview` (if build, R8 or manifest changed)
 - [ ] Tested behavior affected by this change
 
 ## Compatibility checklist
