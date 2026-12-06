@@ -1,5 +1,18 @@
 name: Build APK
 
+# Stages: validate -> unit tests -> APK packaging -> `build` gate (the required
+# check) -> signed build (main only, secrets) -> publish (main only, write
+# token) -> release verification. See docs/adr/0003-github-actions-security.md.
+#
+# Trust boundaries:
+# - Everything that runs pull-request code has a read-only token, no secrets,
+#   and a read-only Gradle cache.
+# - Only `signed-build` sees the signing key. It runs only for a push to main
+#   (or a manual run ON main), builds without any Gradle/build cache so a
+#   poisoned cache cannot reach signed output, and has a read-only token.
+# - Only `publish` can write to the repository. It has no signing secrets and
+#   publishes exactly the APKs `signed-build` produced for this commit.
+
 on:
   push:
     branches: [ main ]
@@ -8,44 +21,36 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Also build the signed release APK"
+        description: "Also build the signed release APK (main only)"
         type: boolean
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
-# A new push cancels an in-flight build of an older commit.
+# A new push cancels an in-flight validation of an older commit. Publishing has
+# its own non-cancelling group below.
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+
 jobs:
-  build:
+  validate:
+    name: Validation
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          distribution: temurin
-          java-version: "17"
+          persist-credentials: false
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: "8.14.5"
-          # Explicit: write the cache from main so later runs can read it.
-          cache-read-only: false
-
-      # Fast JVM logic tests before the APK is built, so a regression in
-      # something like chapter-number recognition fails the run here instead of
-      # shipping in the "latest" build. These are pure unit tests (src/test) and
-      # take seconds; anything needing a device is not run here.
-      - name: Run unit tests
-        run: gradle testDebugUnitTest --build-cache
+      # Rejects a gradle-wrapper.jar that is not a known Gradle release.
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Verify versioned release notes
         shell: bash
@@ -62,244 +67,321 @@ jobs:
       - name: Verify Android emulator smoke helper
         run: python3 scripts/android_updates_smoke.py --self-test
 
-      # Pull requests compile and package an unsigned-for-release debug APK
-      # with the runner's standard Android debug key. No release secrets needed.
-      - name: Verify PR debug APK packaging
-        if: github.event_name == 'pull_request'
-        run: |
-          set -euo pipefail
-          gradle :app:assembleDebug --build-cache
-          test -s app/build/outputs/apk/debug/app-debug.apk
+      - name: Check release scripts
+        run: bash -n scripts/sync_latest_tag.sh scripts/verify_apk.sh
 
-      # Every APK published from main must use one persistent signing
-      # certificate. GitHub-hosted runners otherwise generate a fresh debug
-      # keystore, which makes Android reject the next APK as an update.
-      # Pull-request builds deliberately skip this and use the ordinary debug
-      # key so forked PRs never need access to repository secrets.
-      - name: Prepare stable CI signing key
-        if: github.event_name != 'pull_request'
-        env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-        run: |
-          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$RELEASE_KEYSTORE_PASSWORD" ]; then
-            echo "::error::Published APK signing requires RELEASE_KEYSTORE_BASE64 and RELEASE_KEYSTORE_PASSWORD."
-            exit 1
-          fi
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > release.keystore
+  unit-tests:
+    name: Unit tests
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Build debug APK
-        if: github.event_name != 'pull_request'
-        env:
-          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-        run: gradle :app:assembleDebug :extensions:cima4u:assembleDebug :extensions:dramacafe:assembleDebug :extensions:watanflix:assembleDebug --build-cache
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
 
-      - name: Build release APK
-        if: github.event_name != 'pull_request' && inputs.release
-        env:
-          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-        run: gradle assembleRelease --build-cache
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # Only main may write the shared cache; PR runs read it.
+          cache-read-only: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
 
-      # Artifact uploads are best-effort because Actions storage can fill up,
-      # but missing build outputs are real failures and must never be ignored.
-      - name: Verify app and extension APK outputs
-        if: github.event_name != 'pull_request'
+      # Pure JVM tests for :app and :source-api; anything needing a device runs
+      # in android-emulator-smoke.yml.
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --build-cache
+
+      - name: Upload unit test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: unit-test-reports
+          path: "**/build/reports/tests/"
+          if-no-files-found: ignore
+          retention-days: 7
+
+  package:
+    name: APK packaging
+    needs: unit-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
+
+      # Debug-key builds only: no secrets exist in this job.
+      - name: Build debug and preview APKs and extensions
+        run: >
+          ./gradlew :app:assembleDebug :app:assemblePreview
+          :extensions:cima4u:assembleDebug :extensions:dramacafe:assembleDebug :extensions:watanflix:assembleDebug
+          --build-cache
+
+      - name: Verify APK outputs
         shell: bash
         run: |
           set -euo pipefail
           for apk in \
             app/build/outputs/apk/debug/app-debug.apk \
+            app/build/outputs/apk/preview/app-preview.apk \
             extensions/cima4u/build/outputs/apk/debug/cima4u-debug.apk \
             extensions/dramacafe/build/outputs/apk/debug/dramacafe-debug.apk \
             extensions/watanflix/build/outputs/apk/debug/watanflix-debug.apk; do
-            if [ ! -s "$apk" ]; then
-              echo "::error::Missing or empty APK build output: $apk"
-              exit 1
-            fi
-            echo "Verified $apk"
+            bash scripts/verify_apk.sh "$apk"
           done
+          bash scripts/verify_apk.sh app/build/outputs/apk/preview/app-preview.apk --not-debuggable
+          ls -l app/build/outputs/apk/*/*.apk
 
-      - name: Upload Cima4u extension artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7
-        continue-on-error: true
-        with:
-          name: serieshub-cima4u-extension
-          path: extensions/cima4u/build/outputs/apk/debug/cima4u-debug.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload DramaCafe extension artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7
-        continue-on-error: true
-        with:
-          name: serieshub-dramacafe-extension
-          path: extensions/dramacafe/build/outputs/apk/debug/dramacafe-debug.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload WatanFlix extension artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7
-        continue-on-error: true
-        with:
-          name: serieshub-watanflix-extension
-          path: extensions/watanflix/build/outputs/apk/debug/watanflix-debug.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7
-        # Non-fatal: this is a convenience copy for pulling a specific commit's
-        # build, and it is subject to the account-wide Actions STORAGE quota,
-        # which rejects uploads outright when full rather than evicting old
-        # ones. The installable APK ships as a release asset below — Releases do
-        # NOT count against that quota — so a failed upload here must not take
-        # the release down with it. Before this, a full quota failed this step
-        # and every step after it was skipped, INCLUDING the release publish.
-        continue-on-error: true
-        with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          # Short retention so this can't silently reaccumulate — the default
-          # (90 days, unset originally) is what grew this to 357 artifacts /
-          # ~3.9 GB and tripped the quota in the first place.
-          retention-days: 7
-
-      # R8's own account of what it did, from app/build/outputs/mapping/:
-      # missing_rules.txt (rules R8 wants and cannot infer), seeds.txt (what
-      # was kept) and usage.txt (what was removed). Together they answer "what
-      # did R8 actually do" without a device or a log fetch.
-      #
-      # always(), because the run that most needs this is a FAILED one. a9bbf5a
-      # died at :app:minifyDebugWithR8 and missing_rules.txt held the exact
-      # -dontwarn to add; a step that only runs on success cannot help there.
-      #
-      # if-no-files-found: ignore, because the directory does not exist at all
-      # while isMinifyEnabled is false. A warning on every ordinary build is
-      # how people learn to ignore warnings.
+      # R8's own account (missing_rules.txt, seeds.txt, usage.txt). always():
+      # the failed run is the one that most needs it.
       - name: Upload R8 mapping
-        if: always() && github.event_name != 'pull_request'
-        # Same non-fatal treatment as the APK upload above and for the same
-        # reason: a full storage quota must not fail the job or skip the
-        # release. always() still tries it on a failed build (the run that most
-        # needs the mapping), continue-on-error keeps a rejected upload from
-        # turning green into red.
+        if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mapping-debug
+          name: mapping
           path: app/build/outputs/mapping/
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Read app version
-        if: github.event_name != 'pull_request'
-        id: app_version
+  # The required status check. A job skipped because a dependency failed
+  # reports as passing, so this gate always runs and fails unless every stage
+  # actually succeeded. Keep the job id `build`: branch protection requires it.
+  build:
+    name: build
+    needs: [ validate, unit-tests, package ]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: All stages succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Stage results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = "success" ] || { echo "::error::A required stage did not succeed ($r)."; exit 1; }
+          done
+
+  signed-build:
+    name: Signing
+    needs: build
+    # Never for pull requests, never for another branch, never for a fork.
+    if: >
+      github.repository == 'MohammedEmad333/MangaReader' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # No cache at all here: signed output is built only from this commit's
+      # sources and the pinned, checksum-verified Gradle distribution.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+
+      # Every APK published from main must use one persistent certificate, or
+      # Android refuses the next one as an update.
+      - name: Prepare signing key
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$RELEASE_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Signing requires RELEASE_KEYSTORE_BASE64 and RELEASE_KEYSTORE_PASSWORD."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > release.keystore
+
+      - name: Build signed APKs
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          BUILD_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.release }}
+        run: |
+          tasks=":app:assembleDebug :app:assemblePreview :extensions:cima4u:assembleDebug :extensions:dramacafe:assembleDebug :extensions:watanflix:assembleDebug"
+          if [ "$BUILD_RELEASE" = "true" ]; then tasks="$tasks :app:assembleRelease"; fi
+          ./gradlew $tasks --no-build-cache
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f release.keystore
+
+      # The published APK must be signed by the same certificate as every
+      # earlier one, and the preview must not be debuggable.
+      - name: Verify signatures
         shell: bash
         run: |
-          version="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n1)"
-          if [ -z "$version" ]; then
-            echo "::error::Could not read versionName from app/build.gradle.kts"
-            exit 1
+          set -euo pipefail
+          key="55c2530072c03e5738d31cb005f60156a9b8170f3457c551abd88c8e0d391701"
+          for apk in \
+            app/build/outputs/apk/debug/app-debug.apk \
+            app/build/outputs/apk/preview/app-preview.apk \
+            extensions/cima4u/build/outputs/apk/debug/cima4u-debug.apk \
+            extensions/dramacafe/build/outputs/apk/debug/dramacafe-debug.apk \
+            extensions/watanflix/build/outputs/apk/debug/watanflix-debug.apk; do
+            bash scripts/verify_apk.sh "$apk" --signer "$key"
+          done
+          bash scripts/verify_apk.sh app/build/outputs/apk/preview/app-preview.apk --not-debuggable
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            bash scripts/verify_apk.sh app/build/outputs/apk/release/app-release.apk --signer "$key" --not-debuggable
           fi
-          echo "name=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/preview/app-preview.apk
+            app/build/outputs/apk/release/app-release.apk
+            extensions/cima4u/build/outputs/apk/debug/cima4u-debug.apk
+            extensions/dramacafe/build/outputs/apk/debug/dramacafe-debug.apk
+            extensions/watanflix/build/outputs/apk/debug/watanflix-debug.apk
+          if-no-files-found: warn
+          retention-days: 7
+
+  publish:
+    name: Publishing
+    needs: signed-build
+    if: >
+      github.repository == 'MohammedEmad333/MangaReader' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    # Serialise publishing and never cancel one half-way.
+    concurrency:
+      group: publish-latest
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A newer push may already be published (or being published). Never
+      # overwrite it with an older commit's assets.
+      - name: Check this commit is still the head of main
+        id: head
+        run: |
+          head="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::main is now at $head; skipping publish of $GITHUB_SHA."
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download signed APKs
+        if: steps.head.outputs.current == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: signed-apks
+          path: signed
 
       - name: Publish to "latest" release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: steps.head.outputs.current == 'true'
+        id: publish
+        shell: bash
         run: |
-          version="${{ steps.app_version.outputs.name }}"
-          debug_asset="Yomu-${version}-debug.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$debug_asset"
+          set -euo pipefail
+          version="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n1)"
+          [ -n "$version" ] || { echo "::error::Could not read versionName"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-          extension_asset="serieshub-cima4u-v17.7.apk"
-          cp extensions/cima4u/build/outputs/apk/debug/cima4u-debug.apk "$extension_asset"
+          # The published app is still the stable-key debug APK. The
+          # non-debuggable preview is built and verified alongside it and
+          # becomes the published app only by an explicit later change (ADR 0004).
+          cp signed/app/build/outputs/apk/debug/app-debug.apk "Yomu-${version}-debug.apk"
+          cp signed/extensions/cima4u/build/outputs/apk/debug/cima4u-debug.apk serieshub-cima4u-v17.7.apk
+          cp signed/extensions/dramacafe/build/outputs/apk/debug/dramacafe-debug.apk serieshub-dramacafe-v17.5.apk
+          cp signed/extensions/watanflix/build/outputs/apk/debug/watanflix-debug.apk serieshub-watanflix-v17.6.apk
+          assets=("Yomu-${version}-debug.apk" serieshub-cima4u-v17.7.apk serieshub-dramacafe-v17.5.apk serieshub-watanflix-v17.6.apk)
 
-          dramacafe_asset="serieshub-dramacafe-v17.5.apk"
-          cp extensions/dramacafe/build/outputs/apk/debug/dramacafe-debug.apk "$dramacafe_asset"
-
-          watanflix_asset="serieshub-watanflix-v17.6.apk"
-          cp extensions/watanflix/build/outputs/apk/debug/watanflix-debug.apk "$watanflix_asset"
-
-          assets=("$debug_asset" "$extension_asset" "$dramacafe_asset" "$watanflix_asset")
-          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            release_asset="Yomu-${version}-release.apk"
-            cp app/build/outputs/apk/release/app-release.apk "$release_asset"
-            assets+=("$release_asset")
-          fi
+          notes_file="docs/releases/v${version}.md"
+          [ -s "$notes_file" ] || { echo "::error::Missing release notes file: $notes_file"; exit 1; }
+          release_body="$(printf '## Yomu v%s\n\n%s\n\n---\n\nSource commit: `%s`\n\nThis automated channel publishes the signed debug APK as a prerelease build.' "$version" "$(cat "$notes_file")" "$GITHUB_SHA")"
 
           # Upload first so a failed upload cannot remove the installable release.
-          notes_file="docs/releases/v${version}.md"
-          if [ ! -s "$notes_file" ]; then
-            echo "::error::Missing release notes file: $notes_file"
-            exit 1
-          fi
-          release_notes="$(cat "$notes_file")"
-          release_body="$(printf '## Yomu v%s\n\n%s\n\n---\n\nSource commit: `%s`\n\nThis automated channel publishes the signed debug APK as a prerelease build.' "$version" "$release_notes" "$GITHUB_SHA")"
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest "${assets[@]}" --clobber
-            gh release edit latest \
-              --target "$GITHUB_SHA" \
-              -t "Yomu v${version}" --prerelease \
-              -n "$release_body"
           else
-            gh release create latest "${assets[@]}" \
-              -t "Yomu v${version}" --prerelease \
-              -n "$release_body"
+            gh release create latest "${assets[@]}" --target "$GITHUB_SHA" -t "Yomu v${version}" --prerelease -n "$release_body"
           fi
+
+          # The tag itself must move: --target below does not move an existing
+          # tag. Fast-forward only; anything else fails this job for review.
+          bash scripts/sync_latest_tag.sh "$GH_REPO" "$GITHUB_SHA"
+
+          gh release edit latest --target "$GITHUB_SHA" -t "Yomu v${version}" --prerelease -n "$release_body"
+
           # Remove assets from older versions only after this version is uploaded.
-          # Do not delete anything if listing fails (set -e is active).
           gh release view latest --json assets --jq '.assets[].name' |
             while IFS= read -r asset; do
               keep=false
               for current in "${assets[@]}"; do
-                if [ "$asset" = "$current" ]; then keep=true; break; fi
+                [ "$asset" = "$current" ] && { keep=true; break; }
               done
-              if [ "$keep" = false ]; then
-                gh release delete-asset latest "$asset" -y
-              fi
+              [ "$keep" = true ] || gh release delete-asset latest "$asset" -y
             done
 
-      - name: Verify published APK assets
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify release
+        if: steps.head.outputs.current == 'true'
         shell: bash
+        env:
+          VERSION: ${{ steps.publish.outputs.version }}
         run: |
           set -euo pipefail
-          version="${{ steps.app_version.outputs.name }}"
-          expected=(
-            "Yomu-${version}-debug.apk"
-            "serieshub-cima4u-v17.7.apk"
-            "serieshub-dramacafe-v17.5.apk"
-            "serieshub-watanflix-v17.6.apk"
-          )
-          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            expected+=("Yomu-${version}-release.apk")
-          fi
-          actual="$(gh release view latest --json assets --jq '.assets[].name')"
+          expected=("Yomu-${VERSION}-debug.apk" serieshub-cima4u-v17.7.apk serieshub-dramacafe-v17.5.apk serieshub-watanflix-v17.6.apk)
+          actual="$(gh release view latest --json assets --jq '.assets[] | "\(.name) \(.size)"')"
           for name in "${expected[@]}"; do
-            if ! grep -Fqx -- "$name" <<< "$actual"; then
-              echo "::error::Missing release asset: $name"
-              exit 1
-            fi
+            size="$(awk -v n="$name" '$1 == n { print $2 }' <<< "$actual")"
+            [ -n "$size" ] && [ "$size" -gt 0 ] || { echo "::error::Missing or empty release asset: $name"; exit 1; }
           done
-          # A release asset can exist by name but still be empty. Check the
-          # remote asset metadata, not only the local Gradle build output.
-          empty_assets="$(gh release view latest --json assets --jq '.assets[] | select(.size <= 0) | .name')"
-          for name in "${expected[@]}"; do
-            if grep -Fqx -- "$name" <<< "$empty_assets"; then
-              echo "::error::Published release asset is empty: $name"
-              exit 1
-            fi
-          done
-          target="$(gh release view latest --json targetCommitish --jq '.targetCommitish')"
-          if [ "$target" != "$GITHUB_SHA" ]; then
-            echo "::error::latest release targets $target instead of $GITHUB_SHA"
-            exit 1
-          fi
-          echo "Verified ${#expected[@]} APK assets on latest."
+          target="$(gh release view latest --json targetCommitish --jq .targetCommitish)"
+          [ "$target" = "$GITHUB_SHA" ] || { echo "::error::Release targets $target, not $GITHUB_SHA"; exit 1; }
+          ref="$(gh api "repos/$GH_REPO/git/ref/tags/latest" --jq '.object.type + " " + .object.sha')"
+          tag_sha="${ref##* }"
+          [ "${ref%% *}" = "tag" ] && tag_sha="$(gh api "repos/$GH_REPO/git/tags/$tag_sha" --jq .object.sha)"
+          [ "$tag_sha" = "$GITHUB_SHA" ] || { echo "::error::Tag latest points at $tag_sha, not $GITHUB_SHA"; exit 1; }
+          echo "Verified ${#expected[@]} assets; release target and tag latest both at $GITHUB_SHA."
