@@ -7,9 +7,12 @@
     HTTP, and turning it off would silently break them. What is enforced
     instead, in source-api's CleartextCredentialInterceptor:
 
-    - Authorization / Proxy-Authorization are never sent over HTTP to a
-      non-local host (including after an https->http redirect).
-    - WebView's CookieManager never returns Secure cookies for http:// URLs.
+    - Authorization / Proxy-Authorization over HTTP to a non-local host fail
+      the request (including after an https->http redirect).
+    - Cookie / Cookie2 are removed from HTTP requests to non-local hosts, so
+      session cookies never travel in clear; the request itself proceeds.
+    - Credentials an extension puts in a form body, query string or custom
+      header cannot be recognised and are not blocked.
 
     Only the system CA store is trusted. User-installed CAs are not, so a
     profile-installed root cannot intercept source traffic. This is the

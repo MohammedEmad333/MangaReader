@@ -96,5 +96,8 @@ dependencies {
     // JVM unit tests for the network policy code (cookie removal, cleartext
     // credential guard). Nothing here ships in the APK.
     testImplementation("junit:junit:4.13.2")
+    // Real HTTP and HTTPS servers for the redirect-downgrade tests.
+    testImplementation("com.squareup.okhttp3:mockwebserver3")
+    testImplementation("com.squareup.okhttp3:okhttp-tls")
     // quickjs dropped along with JavaScriptEngine.kt
 }
