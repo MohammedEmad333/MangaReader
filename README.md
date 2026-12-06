@@ -43,13 +43,15 @@ app/build/outputs/apk/debug/app-debug.apk
 
 Pull requests run validation, JVM unit tests and debug/preview APK builds with a read-only token and no secrets. The `build` check aggregates those stages and is required for merging.
 
-Pushes to `main` additionally build the APKs signed with the persistent release key, verify their signer, publish them to the rolling `latest` prerelease and move the `latest` tag to that commit (fast-forward only). The release APK is optional and is built only from a manual run on `main`. See [ADR 0003](docs/adr/0003-github-actions-security.md).
+Pushes to `main` run the same checks and nothing more: they never sign, publish or move a tag, so merging several pull requests does not produce intermediate releases.
+
+Releases are manual. **Actions → Build APK → Run workflow** on `main` signs the APKs with the persistent release key and verifies their signer; tick **release** to also build the release APK, and tick **publish** to publish them to the rolling `latest` prerelease. Publishing refuses a version that is not newer than the one already published or that has no `docs/releases/v<version>.md`, and moves the `latest` tag to the published commit only as a fast-forward. See [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md) and [ADR 0003](docs/adr/0003-github-actions-security.md).
 
 ## Signing
 
 Signing files are intentionally ignored by Git. Do not add `*.keystore`, `*.jks`, `*.p12`, or `keystore.properties` to the repository.
 
-Local and pull-request builds use the normal Android debug key. CI builds of `main` reconstruct the persistent release keystore from GitHub Actions secrets and sign every published APK (app and extensions) with it, so installed copies update in place. See [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md). The release keystore is not tracked in the repository.
+Local and pull-request builds use the normal Android debug key. Manual workflow runs on `main` reconstruct the persistent release keystore from GitHub Actions secrets and sign every published APK (app and extensions) with it, so installed copies update in place. See [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md). The release keystore is not tracked in the repository.
 
 ## Tests
 

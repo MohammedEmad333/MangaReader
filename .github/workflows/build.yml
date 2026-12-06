@@ -1,15 +1,25 @@
 name: Build APK
 
 # Stages: validate -> unit tests -> APK packaging -> `build` gate (the required
-# check) -> signed build (main only, secrets) -> publish (main only, write
-# token) -> release verification. See docs/adr/0003-github-actions-security.md.
+# check) -> signing -> publishing (with release verification).
+# See docs/adr/0003-github-actions-security.md.
+#
+# When each stage runs:
+# - Pull requests and pushes to main: validation, unit tests, debug/preview
+#   packaging and the `build` gate only. Nothing is signed, nothing is
+#   published, no tag moves. Merging several PRs therefore never produces
+#   intermediate releases.
+# - Manual "Run workflow" on main: additionally signs (and, if `release` is
+#   ticked, builds the release APK). Publishing to the `latest` release
+#   happens only if `publish` is ticked, and only for a version newer than
+#   the one already published.
 #
 # Trust boundaries:
 # - Everything that runs pull-request code has a read-only token, no secrets,
 #   and a read-only Gradle cache.
-# - Only `signed-build` sees the signing key. It runs only for a push to main
-#   (or a manual run ON main), builds without any Gradle/build cache so a
-#   poisoned cache cannot reach signed output, and has a read-only token.
+# - Only `signed-build` sees the signing key. It builds without any Gradle
+#   cache so a poisoned cache cannot reach signed output, and has a
+#   read-only token.
 # - Only `publish` can write to the repository. It has no signing secrets and
 #   publishes exactly the APKs `signed-build` produced for this commit.
 
@@ -24,15 +34,20 @@ on:
         description: "Also build the signed release APK (main only)"
         type: boolean
         default: false
+      publish:
+        description: "Publish the signed APKs to the latest release (main only; version must be new)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# A new push cancels an in-flight validation of an older commit. Publishing has
-# its own non-cancelling group below.
+# A new commit cancels an in-flight validation of an older one on the same PR.
+# Runs on main are never cancelled, and manual runs have their own group, so
+# a push to main can never cancel a manual signing/publishing run.
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GRADLE_OPTS: -Dorg.gradle.daemon=false
@@ -68,7 +83,7 @@ jobs:
         run: python3 scripts/android_updates_smoke.py --self-test
 
       - name: Check release scripts
-        run: bash -n scripts/sync_latest_tag.sh scripts/verify_apk.sh
+        run: bash -n scripts/sync_latest_tag.sh scripts/verify_apk.sh scripts/check_release_version.sh
 
   unit-tests:
     name: Unit tests
@@ -186,11 +201,12 @@ jobs:
   signed-build:
     name: Signing
     needs: build
-    # Never for pull requests, never for another branch, never for a fork.
+    # Only a manual run on main in this repository: never for pull requests,
+    # pushes, another branch or a fork.
     if: >
       github.repository == 'MohammedEmad333/MangaReader' &&
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: release
@@ -207,6 +223,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+
+      # If publishing was requested, refuse an unpublishable version before
+      # spending time on a signed build.
+      - name: Check release version
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check_release_version.sh "$GITHUB_REPOSITORY"
 
       # No cache at all here: signed output is built only from this commit's
       # sources and the pinned, checksum-verified Gradle distribution.
@@ -232,7 +256,7 @@ jobs:
       - name: Build signed APKs
         env:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          BUILD_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.release }}
+          BUILD_RELEASE: ${{ inputs.release }}
         run: |
           tasks=":app:assembleDebug :app:assemblePreview :extensions:cima4u:assembleDebug :extensions:dramacafe:assembleDebug :extensions:watanflix:assembleDebug"
           if [ "$BUILD_RELEASE" = "true" ]; then tasks="$tasks :app:assembleRelease"; fi
@@ -279,9 +303,12 @@ jobs:
   publish:
     name: Publishing
     needs: signed-build
+    # Explicit opt-in only: a manual run on main with `publish` ticked.
     if: >
       github.repository == 'MohammedEmad333/MangaReader' &&
-      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.publish == true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -299,35 +326,35 @@ jobs:
         with:
           persist-credentials: false
 
-      # A newer push may already be published (or being published). Never
-      # overwrite it with an older commit's assets.
-      - name: Check this commit is still the head of main
-        id: head
+      # Every precondition is checked before anything is written, so a failed
+      # check leaves the live release and tag exactly as they were.
+      - name: Check preconditions
+        id: check
         run: |
+          set -euo pipefail
           head="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
           if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "::notice::main is now at $head; skipping publish of $GITHUB_SHA."
-            echo "current=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "current=true" >> "$GITHUB_OUTPUT"
+            echo "::error::main moved to $head after this run started ($GITHUB_SHA). Run the workflow again to publish the current main."
+            exit 1
           fi
+          bash scripts/check_release_version.sh "$GH_REPO" | tee check.out
+          grep '^version=' check.out >> "$GITHUB_OUTPUT"
+          # Proves the tag can be fast-forwarded to this commit; moves nothing.
+          bash scripts/sync_latest_tag.sh "$GH_REPO" "$GITHUB_SHA" --dry-run
 
       - name: Download signed APKs
-        if: steps.head.outputs.current == 'true'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: signed-apks
           path: signed
 
       - name: Publish to "latest" release
-        if: steps.head.outputs.current == 'true'
-        id: publish
         shell: bash
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
         run: |
           set -euo pipefail
-          version="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n1)"
-          [ -n "$version" ] || { echo "::error::Could not read versionName"; exit 1; }
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          version="$VERSION"
 
           # The published app is still the stable-key debug APK. The
           # non-debuggable preview is built and verified alongside it and
@@ -340,7 +367,7 @@ jobs:
 
           notes_file="docs/releases/v${version}.md"
           [ -s "$notes_file" ] || { echo "::error::Missing release notes file: $notes_file"; exit 1; }
-          release_body="$(printf '## Yomu v%s\n\n%s\n\n---\n\nSource commit: `%s`\n\nThis automated channel publishes the signed debug APK as a prerelease build.' "$version" "$(cat "$notes_file")" "$GITHUB_SHA")"
+          release_body="$(printf '## Yomu v%s\n\n%s\n\n---\n\nSource commit: `%s`\n\nPublished manually from main as a prerelease build (signed debug APK).' "$version" "$(cat "$notes_file")" "$GITHUB_SHA")"
 
           # Upload first so a failed upload cannot remove the installable release.
           if gh release view latest >/dev/null 2>&1; then
@@ -366,10 +393,9 @@ jobs:
             done
 
       - name: Verify release
-        if: steps.head.outputs.current == 'true'
         shell: bash
         env:
-          VERSION: ${{ steps.publish.outputs.version }}
+          VERSION: ${{ steps.check.outputs.version }}
         run: |
           set -euo pipefail
           expected=("Yomu-${VERSION}-debug.apk" serieshub-cima4u-v17.7.apk serieshub-dramacafe-v17.5.apk serieshub-watanflix-v17.6.apk)

@@ -33,7 +33,31 @@ Create:
 - `RELEASE_KEYSTORE_BASE64` — the complete base64-encoded keystore.
 - `RELEASE_KEYSTORE_PASSWORD` — the existing release keystore/key password expected by the Gradle signing configuration.
 
-The workflow decodes `RELEASE_KEYSTORE_BASE64` into `release.keystore` only for a manually requested release build.
+The workflow decodes `RELEASE_KEYSTORE_BASE64` into `release.keystore` only in a **manual** run of **Build APK** on `main` (Actions → Build APK → Run workflow). Pull requests, pushes to `main` and runs on other branches never see the key, never sign and never publish.
+
+The same key signs **every** APK published from main: the app's debug APK that users install from the `latest` release, the extension APKs in `repo/`, and the optional release APK. Android only accepts an update signed by the same certificate, so this key must never change. Its certificate SHA-256 is:
+
+```text
+55c2530072c03e5738d31cb005f60156a9b8170f3457c551abd88c8e0d391701
+```
+
+CI checks every APK against this value (`scripts/verify_apk.sh --signer`) before uploading it. To check an APK yourself: `apksigner verify --print-certs Yomu-*.apk`.
+
+## Publishing a release
+
+1. Merge the pull request that bumps `versionCode`/`versionName` and adds `docs/releases/v<version>.md`.
+2. Actions → **Build APK** → **Run workflow**, branch `main`.
+3. Tick **publish** (and **release** if the release APK is wanted), then run.
+
+The run signs, verifies the signer and the non-debuggable preview, then publishes only if:
+
+- the version is strictly newer than the published `Yomu v<version>` (the same version is never published twice);
+- the release notes file exists;
+- the published version can be determined (otherwise it stops);
+- `main` has not moved since the run started;
+- the `latest` tag can be fast-forwarded to this commit (checked before anything is written).
+
+It then uploads the assets, fast-forwards the `latest` tag, and verifies assets, release target and tag SHA.
 
 ## 4. Verification completed
 
