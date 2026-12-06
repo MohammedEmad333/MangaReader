@@ -128,7 +128,7 @@ object SourceSettings {
      *
      * Never throws: one misbehaving extension must not crash the settings UI.
      */
-    fun apply(context: Context, source: Source, item: SourcePrefItem, newValue: Any): SourcePrefApplyResult {
+    internal fun apply(context: Context, source: Source, item: SourcePrefItem, newValue: Any): SourcePrefApplyResult {
         val configurable = configurableOf(source) ?: return SourcePrefApplyResult.Unsupported
         val prefs = prefsFor(context, configurable)
         return applyPreferenceChange(
