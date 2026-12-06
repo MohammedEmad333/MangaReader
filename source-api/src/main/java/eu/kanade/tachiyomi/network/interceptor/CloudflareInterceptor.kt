@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import eu.kanade.tachiyomi.network.AndroidCookieJar
@@ -195,6 +196,11 @@ class CloudflareInterceptor(
                 view.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
+                    // A headless challenge never needs local files or content
+                    // providers.
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    javaScriptCanOpenWindowsAutomatically = false
                 }
                 solvedWith.set(view.settings.userAgentString ?: userAgentProvider())
                 CookieManager.getInstance().apply {
@@ -213,6 +219,17 @@ class CloudflareInterceptor(
                 // catch, the app simply closes. Answering `true` says we have
                 // handled it and keeps the app alive.
                 view.webViewClient = object : WebViewClient() {
+                    // Only http(s) main-frame navigations; never hand an
+                    // intent:/market:/file: link to another app or to the
+                    // filesystem from a page nobody is looking at.
+                    override fun shouldOverrideUrlLoading(
+                        v: WebView?,
+                        req: WebResourceRequest?
+                    ): Boolean {
+                        val scheme = req?.url?.scheme?.lowercase()
+                        return scheme != "https" && scheme != "http"
+                    }
+
                     override fun onRenderProcessGone(
                         v: WebView?,
                         detail: RenderProcessGoneDetail?
