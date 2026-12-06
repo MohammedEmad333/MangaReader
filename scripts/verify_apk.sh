@@ -14,7 +14,7 @@ bt="$(ls -d "$bt"/*/ 2>/dev/null | sort -V | tail -n1)"
 [ -n "$bt" ] || { echo "::error::Android build-tools not found"; exit 1; }
 
 signer_of() {
-  "$bt/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n1
+  out="$("$bt/apksigner" verify --print-certs "$1")"; sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$out" | sed -n 1p
 }
 
 "$bt/apksigner" verify "$apk"
@@ -25,7 +25,10 @@ echo "$(basename "$apk") signer SHA-256: $signer"
 while [ $# -gt 0 ]; do
   case "$1" in
     --not-debuggable)
-      if "$bt/aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -q 'android:debuggable.*=true'; then
+      # Capture first: with pipefail, `aapt2 | grep -q` reports failure when
+      # grep exits early and aapt2 gets SIGPIPE, hiding a match.
+      badging="$("$bt/aapt2" dump badging "$apk")"
+      if grep -qx 'application-debuggable' <<< "$badging"; then
         echo "::error::$apk is debuggable"; exit 1
       fi
       echo "$(basename "$apk") is not debuggable."
