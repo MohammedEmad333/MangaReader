@@ -14,7 +14,7 @@ narrower meaning here than in general use, the Yomu meaning is given.
 | **Automatic backup** | Yomu's scheduled backup file written by WorkManager into the storage location. Encrypted with the device Keystore key, so it restores only on the same installation. |
 | **Backup envelope** | The versioned JSON wrapper around an encrypted backup (`yomuEncryptedBackup`, `protection`, `cipher`, `kdf`, `nonce`, `ciphertext`). Files without it are *legacy* (plain JSON) backups. |
 | **Certificate fingerprint / signer** | SHA-256 of an APK's signing certificate (lowercase hex, no colons). It identifies who signed the APK; the APK's *file* hash identifies the exact bytes. |
-| **Cleartext** | Unencrypted HTTP. Allowed for sources that need it, but Yomu refuses to send `Authorization`/`Proxy-Authorization` headers over cleartext to non-local hosts. |
+| **Cleartext** | Unencrypted HTTP. Allowed for sources that need it. To a non-local host, Yomu refuses to send `Authorization`/`Proxy-Authorization` (the request fails) and removes `Cookie`/`Cookie2`; local-network hosts are exempt. See [ADR 0005](adr/0005-network-policy.md). |
 | **Cloudflare clearance** | The `cf_clearance` cookie obtained by solving a challenge in the in-app WebView, then reused by OkHttp. |
 | **Debug / preview / release / deviceTest** | Build types. *debug*: debuggable, R8-shrunk, the APK historically published. *preview*: same code and key but not debuggable. *release*: not minified, built only on manual request. *deviceTest*: not minified, used for instrumentation tests. See [ADR 0004](adr/0004-preview-and-release-builds.md). |
 | **DIAGNOSTICS** | `BuildConfig` flag that enables user-visible diagnostics (for example the cover-failure overlay). Independent of `BuildConfig.DEBUG`. |
@@ -32,4 +32,6 @@ narrower meaning here than in general use, the Yomu meaning is given.
 | **source-api** | The vendored Tachiyomi/Mihon/Aniyomi compatibility module that extensions compile against. |
 | **Tachiyomi / Mihon extension** | An external APK providing a *manga* source, ids prefixed `tachi:`. |
 | **TOFU** (trust on first use) | Accepting the signer seen the first time and refusing a different one later. Yomu applies it per extension package and per repository. |
-| **`latest` release / tag** | The rolling GitHub prerelease that main publishes to, and the git tag it is attached to. |
+| **`latest` release / tag** | The rolling GitHub prerelease that a manual **Build APK** run with `publish` ticked publishes to, and the git tag it is attached to (moved fast-forward only). Pushes to `main` never publish. |
+| **Manual publish** | Actions → Build APK → Run workflow on `main` with the `publish` input. The only way a release is published; refused for a version that is not newer than the published one. |
+| **Local network host** | A host whose traffic stays on the user's network (loopback, private and link-local addresses, `.local`, `.lan`, `.home.arpa`, `.internal`, single-label names); exempt from the cleartext rules. |
