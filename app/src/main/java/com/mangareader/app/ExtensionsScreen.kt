@@ -150,6 +150,14 @@ internal fun ExtensionsScreen(
     var awaitingPackageChange by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
 
+    // An install paused for the user's decision (unverified repo, changed key).
+    var pendingApproval by remember {
+        mutableStateOf<Triple<Extension, Set<ExtensionTrustPolicy.Approval>, ExtensionInstallApprovalRequired>?>(null)
+    }
+    // Installed packages that were not loaded because their key is not trusted.
+    var blocked by remember { mutableStateOf<List<ExtensionLoader.LoadResult>>(emptyList()) }
+    var reviewBlocked by remember { mutableStateOf(false) }
+
     var bulkProgress by remember { mutableStateOf<ExtensionBatchProgress?>(null) }
     var pendingBulkInstaller by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
     val bulkInstallerLauncher = rememberLauncherForActivityResult(
@@ -229,6 +237,13 @@ internal fun ExtensionsScreen(
         }
     }
 
+    LaunchedEffect(refreshTick) {
+        val appContext = context.applicationContext
+        blocked = withContext(Dispatchers.IO) {
+            runCatching { ExtensionLoader.blocked(appContext) }.getOrDefault(emptyList())
+        }
+    }
+
     LaunchedEffect(repos, refreshTick) {
         val repoSnapshot = repos ?: return@LaunchedEffect
         if (repoSnapshot.isEmpty()) {
@@ -241,10 +256,13 @@ internal fun ExtensionsScreen(
         try {
             available = ExtensionManager.fetchAvailable(context)
             if (available.isEmpty()) error = "No extensions found in the configured repos."
-        } catch (e: Throwable) {
-            // Throwable: this path classloads extension packages to resolve
-            // install state, so it can surface the same LinkageError family a
-            // source call can. See sourceFailureMessage.
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = sourceFailureMessage(e, "Could not reach the repository")
+        } catch (e: LinkageError) {
+            // This path can touch extension packages to resolve install state,
+            // so it can surface the LinkageError family a source call can.
             error = sourceFailureMessage(e, "Could not reach the repository")
         }
         loading = false
@@ -290,13 +308,16 @@ internal fun ExtensionsScreen(
         onInstall = { ext ->
             awaitingPackageChange = true
             scope.launch {
-                if (ExtensionManager.install(context, ext)) {
-                    onInstalled()
-                } else {
+                try {
+                    if (ExtensionManager.install(context, ext)) onInstalled() else awaitingPackageChange = false
+                } catch (needed: ExtensionInstallApprovalRequired) {
                     awaitingPackageChange = false
+                    pendingApproval = Triple(ext, emptySet(), needed)
                 }
             }
         },
+        blockedCount = blocked.size,
+        onReviewBlocked = { reviewBlocked = true },
         onUninstall = startUninstall,
         bulkProgress = bulkProgress,
         onUpdateAll = { extensions ->
@@ -359,6 +380,13 @@ internal fun ExtensionsScreen(
                                     )
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
+                                } catch (needed: ExtensionInstallApprovalRequired) {
+                                    // Never approve trust decisions in bulk.
+                                    bulkProgress = bulkProgress?.record(
+                                        ext.name,
+                                        false,
+                                        "Needs your confirmation — update it individually",
+                                    )
                                 } catch (e: Exception) {
                                     bulkProgress = bulkProgress?.record(
                                         ext.name,
@@ -391,5 +419,55 @@ internal fun ExtensionsScreen(
         report = report,
         onDismiss = { report = null },
     )
+
+    pendingApproval?.let { (ext, granted, needed) ->
+        AlertDialog(
+            onDismissRequest = { pendingApproval = null },
+            title = {
+                Text(
+                    when (needed.approval) {
+                        ExtensionTrustPolicy.Approval.UNVERIFIED_REPOSITORY -> "Unverified repository"
+                        ExtensionTrustPolicy.Approval.SIGNER_CHANGED -> "Signing key changed"
+                    },
+                )
+            },
+            text = { Text(needed.message ?: "") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingApproval = null
+                    val next = granted + needed.approval
+                    awaitingPackageChange = true
+                    scope.launch {
+                        try {
+                            if (ExtensionManager.install(context, ext, next)) onInstalled() else awaitingPackageChange = false
+                        } catch (again: ExtensionInstallApprovalRequired) {
+                            awaitingPackageChange = false
+                            pendingApproval = Triple(ext, next, again)
+                        }
+                    }
+                }) { Text("Install anyway") }
+            },
+            dismissButton = { TextButton(onClick = { pendingApproval = null }) { Text("Cancel") } },
+        )
+    }
+
+    if (reviewBlocked) {
+        BlockedExtensionsDialog(
+            blocked = blocked,
+            onTrust = { result ->
+                val appContext = context.applicationContext
+                scope.launch {
+                    withContext(Dispatchers.IO) { ExtensionLoader.trustBlocked(appContext, result) }
+                    refreshTick++
+                    onInstalled()
+                }
+            },
+            onUninstall = { pkg ->
+                reviewBlocked = false
+                startUninstall(pkg)
+            },
+            onDismiss = { reviewBlocked = false },
+        )
+    }
 
 }

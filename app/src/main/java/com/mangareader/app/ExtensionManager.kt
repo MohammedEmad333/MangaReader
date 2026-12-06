@@ -23,7 +23,15 @@ data class Extension(
     /** True when this is an Aniyomi anime extension. */
     val isAnime: Boolean = false,
     /** versionName of the APK actually on the device, null when not installed. */
-    val installedVersion: String? = null
+    val installedVersion: String? = null,
+    /** Lowercase hex SHA-256 of the APK, when the index publishes one. */
+    val sha256: String? = null,
+    /** The repository URL the user added that listed this entry. */
+    val repoUrl: String = "",
+    /** Signing-key fingerprint the repository vouches for (repo.json), if any. */
+    val repoSigner: String? = null,
+    /** True when the repository's declared key differs from the one pinned on first use. */
+    val repoSignerChanged: Boolean = false,
 ) {
     /** Installed, but the repo index carries a different (newer) version. */
     val hasUpdate: Boolean
@@ -116,13 +124,19 @@ object ExtensionManager {
                 }
 
                 val (resolvedUrl, resolvedJson) = resolveExtensionIndex(repoUrl, jsonStr)
+                val signer = repoSigner(context, repoUrl, resolvedUrl, cache, now, force)
                 available += ExtensionIndexParser.parse(context, resolvedJson, resolvedUrl, pm)
+                    .map { it.withRepo(repoUrl, signer) }
             } catch (e: Exception) {
                 // A repo that fails now keeps whatever it last served, so one
                 // unreachable repo doesn't empty the screen of the others.
                 e.printStackTrace()
                 cache[repoUrl]?.let { stale ->
-                    runCatching { available += ExtensionIndexParser.parse(context, stale.json, repoUrl, pm) }
+                    runCatching {
+                        val signer = ExtensionRepoSigner(pinnedSignerFor(repoUrl), changed = false)
+                        available += ExtensionIndexParser.parse(context, stale.json, repoUrl, pm)
+                            .map { it.withRepo(repoUrl, signer) }
+                    }
                 }
             }
         }
@@ -170,6 +184,53 @@ object ExtensionManager {
         return url to json
     }
 
+    private class ExtensionRepoSigner(val fingerprint: String?, val changed: Boolean)
+
+    private fun Extension.withRepo(repoUrl: String, signer: ExtensionRepoSigner) = copy(
+        repoUrl = repoUrl,
+        repoSigner = signer.fingerprint,
+        repoSignerChanged = signer.changed,
+    )
+
+    /**
+     * The key a repository vouches for. Built-in pins win over anything the
+     * network says; otherwise `meta.signingKeyFingerprint` from the repo.json
+     * beside the index, pinned on first use. Any failure means "no declared
+     * key", which the installer turns into an explicit confirmation — never
+     * into silent trust.
+     */
+    private fun repoSigner(
+        context: Context,
+        repoUrl: String,
+        resolvedIndexUrl: String,
+        cache: MutableMap<String, CachedIndex>,
+        now: Long,
+        force: Boolean,
+    ): ExtensionRepoSigner {
+        val declared = runCatching {
+            val metaUrl = repoMetadataUrl(repoUrl, resolvedIndexUrl) ?: return@runCatching null
+            val cacheKey = "meta:$metaUrl"
+            val cached = cache[cacheKey]
+            val json = if (!force && cached != null && now - cached.fetchedAt < INDEX_TTL_MS) {
+                cached.json
+            } else {
+                downloadText(metaUrl).also { cache[cacheKey] = CachedIndex(it, now) }
+            }
+            ExtensionTrustPolicy.normalizeFingerprint(
+                JSONObject(json).optJSONObject("meta")?.optString("signingKeyFingerprint"),
+            )
+        }.getOrNull()
+
+        BuiltInExtensionRepos.pinnedSigner(repoUrl)?.let { pinned ->
+            return ExtensionRepoSigner(pinned, changed = declared != null && declared != pinned)
+        }
+        if (declared == null) return ExtensionRepoSigner(null, changed = false)
+        val changed = ExtensionTrust.pinRepoSigner(context, repoUrl, declared)
+        return ExtensionRepoSigner(declared, changed)
+    }
+
+    private fun pinnedSignerFor(repoUrl: String): String? = BuiltInExtensionRepos.pinnedSigner(repoUrl)
+
     private fun downloadText(url: String): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         return try {
@@ -213,8 +274,11 @@ object ExtensionManager {
     /**
      * 2. INSTALL: Downloads the APK and opens Android's package installer.
      */
-    suspend fun install(context: Context, ext: Extension): Boolean =
-        ExtensionInstaller.install(context, ext)
+    suspend fun install(
+        context: Context,
+        ext: Extension,
+        approvals: Set<ExtensionTrustPolicy.Approval> = emptySet(),
+    ): Boolean = ExtensionInstaller.install(context, ext, approvals)
 
     /**
      * 3. RUN: Finds installed extensions and loads their Source classes dynamically.
@@ -223,3 +287,14 @@ object ExtensionManager {
         ExtensionSourceLoader.load(context)
 
 }
+
+/** repo.json lives beside the index in Tachiyomi/Mihon/Aniyomi repositories. */
+internal fun repoMetadataUrl(repoUrl: String, resolvedIndexUrl: String): String? {
+    val base = repoUrl.substringBefore('?')
+    if (base.endsWith("/repo.json")) return base
+    val index = resolvedIndexUrl.substringBefore('?')
+    val slash = index.lastIndexOf('/')
+    if (slash < 0 || !index.startsWith("https://", ignoreCase = true)) return null
+    return index.substring(0, slash + 1) + "repo.json"
+}
+

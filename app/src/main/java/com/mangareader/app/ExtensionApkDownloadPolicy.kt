@@ -24,6 +24,13 @@ internal object ExtensionApkDownloadPolicy {
         }
     }
 
+    /** The APK must declare exactly the package the index promised. */
+    fun requireMatchingPackage(expected: String, actual: String?) {
+        if (actual != expected) {
+            throw IOException("Downloaded APK package does not match the requested extension")
+        }
+    }
+
     fun secureUrl(value: String): URL = requireHttps(URL(value))
 
     fun redirectUrl(current: URL, location: String?, redirectsFollowed: Int): URL {
