@@ -13,6 +13,8 @@
       session cookies never travel in clear; the request itself proceeds.
     - Credentials an extension puts in a form body, query string or custom
       header cannot be recognised and are not blocked.
+    - The Cloudflare challenge WebViews (visible and hidden) never open or
+      sync a session from a remote http:// page.
 
     Only the system CA store is trusted. User-installed CAs are not, so a
     profile-installed root cannot intercept source traffic. This is the

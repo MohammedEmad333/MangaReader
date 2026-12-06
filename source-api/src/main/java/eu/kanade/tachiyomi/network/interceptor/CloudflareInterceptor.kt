@@ -79,6 +79,15 @@ class CloudflareInterceptor(
 
         if (!response.isCloudflareChallenge()) return response
 
+        // Never solve on a remote plain-HTTP page: the hidden WebView would
+        // send this site's cookies in clear, and the clearance it earned could
+        // not be used anyway, because CleartextCredentialInterceptor withholds
+        // cookies from remote HTTP hosts. The challenge response is returned
+        // unchanged so the user sees that Cloudflare blocked the request.
+        if (!request.url.isHttps && !CleartextCredentialInterceptor.isLocalNetworkHost(request.url.host)) {
+            return response
+        }
+
         // Deliberately not closed and replaced with an exception on failure: the
         // original response still carries the headers that let awaitSuccess()
         // name Cloudflare, and "blocked by Cloudflare" is a better thing for the
@@ -226,8 +235,14 @@ class CloudflareInterceptor(
                         v: WebView?,
                         req: WebResourceRequest?
                     ): Boolean {
-                        val scheme = req?.url?.scheme?.lowercase()
-                        return scheme != "https" && scheme != "http"
+                        val url = req?.url ?: return true
+                        return when (url.scheme?.lowercase()) {
+                            "https" -> false
+                            // Same rule as the request itself: plain HTTP
+                            // only to hosts on the user's own network.
+                            "http" -> !CleartextCredentialInterceptor.isLocalNetworkHost(url.host.orEmpty())
+                            else -> true
+                        }
                     }
 
                     override fun onRenderProcessGone(

@@ -275,6 +275,13 @@ internal fun ChallengeWebViewScreen(
         clearancePresent = false
         browserPageReady = false
         mainFrameHttpStatusCode = 0
+        // The first load does not pass through shouldOverrideUrlLoading, so
+        // apply the same policy here: a remote http:// page is never opened.
+        val initial = ChallengeNavigationPolicy.decide(expectedHost, url)
+        if (initial is ChallengeNavigationPolicy.Decision.Block) {
+            blockedNavigation = initial.reason
+            return@LaunchedEffect
+        }
         view.loadUrl(url)
     }
 

@@ -123,4 +123,30 @@ class ChallengeWebViewDeviceTest {
         rule.onNodeWithText("loaded successfully", substring = true).assertDoesNotExist()
         assertTrue(!solved)
     }
+
+    @Test fun remotePlainHttpIsNeitherOpenedNorNavigatedTo() {
+        rule.setContent { ChallengeWebViewScreen(url = "http://yomu-webview-test.invalid/series/1", onSolved = {}, onBack = {}) }
+        rule.waitForIdle()
+        // The initial load itself is refused, with the reason on screen.
+        rule.onNodeWithText("unencrypted", substring = true).assertExists()
+        val view = findWebViews().single()
+        var loadedUrl: String? = "unset"
+        var downgrade = false
+        rule.runOnUiThread {
+            loadedUrl = view.url
+            downgrade = view.webViewClient.shouldOverrideUrlLoading(
+                view,
+                object : android.webkit.WebResourceRequest {
+                    override fun getUrl() = android.net.Uri.parse("http://yomu-webview-test.invalid/next")
+                    override fun isForMainFrame() = true
+                    override fun isRedirect() = true
+                    override fun hasGesture() = false
+                    override fun getMethod() = "GET"
+                    override fun getRequestHeaders() = emptyMap<String, String>()
+                },
+            )
+        }
+        assertTrue("remote http navigation must be overridden", downgrade)
+        assertTrue("nothing may have been loaded, got $loadedUrl", loadedUrl == null || loadedUrl == "about:blank")
+    }
 }

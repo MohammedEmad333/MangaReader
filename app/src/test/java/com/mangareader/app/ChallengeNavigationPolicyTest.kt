@@ -13,7 +13,33 @@ class ChallengeNavigationPolicyTest {
         assertEquals(Decision.Allow, ChallengeNavigationPolicy.decide(host, "https://asuracomic.net/series/x"))
         assertEquals(Decision.Allow, ChallengeNavigationPolicy.decide(host, "https://www.asuracomic.net/"))
         assertEquals(Decision.Allow, ChallengeNavigationPolicy.decide(host, "https://gg.asuracomic.net/a?b=c"))
-        assertEquals(Decision.Allow, ChallengeNavigationPolicy.decide(host, "http://asuracomic.net/"))
+    }
+
+    @Test fun remotePlainHttpIsNeverOpened() {
+        listOf("http://asuracomic.net/", "http://www.asuracomic.net/series/x", "HTTP://gg.asuracomic.net/").forEach {
+            val d = ChallengeNavigationPolicy.decide(host, it)
+            assertTrue(it, d is Decision.Block)
+            assertTrue((d as Decision.Block).reason.contains("unencrypted"))
+        }
+    }
+
+    @Test fun localPlainHttpStillWorks() {
+        assertEquals(Decision.Allow, ChallengeNavigationPolicy.decide("192.168.1.20", "http://192.168.1.20:25600/"))
+        assertEquals(Decision.Allow, ChallengeNavigationPolicy.decide("komga.lan", "http://komga.lan/series/1"))
+        assertEquals(Decision.Allow, ChallengeNavigationPolicy.decide("localhost", "http://localhost:8080/"))
+        assertTrue(ChallengeNavigationPolicy.maySyncSession("komga.lan", "http://komga.lan/"))
+    }
+
+    @Test fun sessionIsNeverSyncedFromRemotePlainHttp() {
+        assertFalse(ChallengeNavigationPolicy.maySyncSession(host, "http://asuracomic.net/series/x"))
+        assertTrue(ChallengeNavigationPolicy.maySyncSession(host, "https://asuracomic.net/series/x"))
+    }
+
+    @Test fun remoteCleartextDetection() {
+        assertTrue(ChallengeNavigationPolicy.isRemoteCleartext("http://example.com/"))
+        assertFalse(ChallengeNavigationPolicy.isRemoteCleartext("https://example.com/"))
+        assertFalse(ChallengeNavigationPolicy.isRemoteCleartext("http://10.0.0.2/"))
+        assertFalse(ChallengeNavigationPolicy.isRemoteCleartext(null))
     }
 
     @Test fun blocksOtherSitesIncludingLookalikes() {

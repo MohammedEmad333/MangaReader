@@ -1,5 +1,6 @@
 package com.mangareader.app
 
+import eu.kanade.tachiyomi.network.interceptor.CleartextCredentialInterceptor
 import java.net.URI
 
 /**
@@ -11,6 +12,11 @@ import java.net.URI
  * site, an `intent:`/`market:` link, `file:`, `content:`, `javascript:` — is
  * either an ad, a redirect we must not trust, or an attempt to reach local
  * data, and is refused.
+ *
+ * Remote hosts must be HTTPS. Over plain HTTP the WebView would send the
+ * site's cookies in clear, and OkHttp withholds cookies from remote HTTP hosts
+ * anyway (CleartextCredentialInterceptor), so a session earned there could not
+ * be used. Hosts on the user's own network keep working over HTTP.
  *
  * Sub-resources (images, scripts, the Cloudflare challenge iframe) are not
  * routed through `shouldOverrideUrlLoading` at all, so challenges served from
@@ -34,8 +40,23 @@ internal object ChallengeNavigationPolicy {
         if (!isSameHostOrSubdomain(expectedHost, host)) {
             return Decision.Block("Blocked navigation to $host. Only ${expectedHost.lowercase()} can be opened here.")
         }
+        if (scheme == "http" && !isLocalHost(host)) {
+            return Decision.Block(
+                "Blocked an unencrypted (http://) page on $host. Browser sessions are only used over https.",
+            )
+        }
         return Decision.Allow
     }
+
+    /** Plain HTTP is acceptable only for hosts on the user's own network. */
+    fun isRemoteCleartext(url: String?): Boolean {
+        val uri = runCatching { URI(url?.trim().orEmpty()) }.getOrNull() ?: return false
+        val host = uri.host ?: return false
+        return uri.scheme.equals("http", ignoreCase = true) && !isLocalHost(host)
+    }
+
+    private fun isLocalHost(host: String): Boolean =
+        CleartextCredentialInterceptor.isLocalNetworkHost(host)
 
     /** Host of the page actually being shown, or null when it is not a web page. */
     fun actualHost(pageUrl: String?): String? =
@@ -50,6 +71,7 @@ internal object ChallengeNavigationPolicy {
      */
     fun maySyncSession(expectedHost: String, currentPageUrl: String?): Boolean {
         val host = actualHost(currentPageUrl) ?: return false
+        if (isRemoteCleartext(currentPageUrl)) return false
         return isSameHostOrSubdomain(expectedHost, host)
     }
 }
