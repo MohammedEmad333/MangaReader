@@ -49,7 +49,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import eu.kanade.tachiyomi.network.AndroidCookieJar
 import eu.kanade.tachiyomi.network.ClearanceUserAgents
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.delay
 
 /**
@@ -103,11 +105,13 @@ internal fun hasClearanceCookie(url: String): Boolean =
  * Cloudflare to keep evaluating the same rejected session forever.
  */
 internal fun clearClearanceCookie(url: String) {
+    // Cloudflare sets cf_clearance with Domain=.<site>. A Set-Cookie without a
+    // Domain attribute addresses a different (host-only) cookie and leaves the
+    // rejected one in place, so go through the jar, which expires every
+    // (domain, path) variant and flushes.
     runCatching {
-        CookieManager.getInstance().apply {
-            setCookie(url, "$CLEARANCE_COOKIE=; Max-Age=0; Path=/")
-            flush()
-        }
+        val httpUrl = url.toHttpUrlOrNull() ?: return
+        AndroidCookieJar().remove(httpUrl, listOf(CLEARANCE_COOKIE), maxAge = 0)
     }
 }
 
