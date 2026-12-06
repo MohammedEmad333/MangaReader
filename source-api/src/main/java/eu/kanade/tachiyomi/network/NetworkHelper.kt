@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.network
 
 import android.content.Context
+import eu.kanade.tachiyomi.network.interceptor.CleartextCredentialInterceptor
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
@@ -146,6 +147,10 @@ class NetworkHelper(context: Context) {
                 { defaultUserAgentProvider() }
             )
         )
+        // A network interceptor, so it also sees redirect hops: refuses to put
+        // Authorization/Proxy-Authorization on cleartext HTTP to a remote host.
+        // Local-network hosts are exempt. See the class for the full policy.
+        .addNetworkInterceptor(CleartextCredentialInterceptor())
         .build()
 
     /**

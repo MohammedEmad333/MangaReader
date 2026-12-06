@@ -31,6 +31,18 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
             }
         },
         text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (isCleartextSiteUrl(source.siteUrl())) {
+                // Shown where logins are typed: credentials for this source
+                // would travel unencrypted. Remote HTTP Authorization headers
+                // are refused by the network layer; form posts cannot be.
+                Text(
+                    "This source uses unencrypted HTTP. Anyone on the network path can " +
+                        "read what it sends — avoid entering passwords or tokens for it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             if (items.isEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -100,6 +112,7 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
                         }
                     }
                 }
+            }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },

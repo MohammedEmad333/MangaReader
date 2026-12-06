@@ -21,6 +21,10 @@ internal fun Source.siteUrl(): String? =
         ?.baseUrl
         ?.takeIf { it.isNotBlank() }
 
+/** True for a plain-HTTP site address, which gets an unencrypted-connection warning. */
+internal fun isCleartextSiteUrl(url: String?): Boolean =
+    url?.trim()?.startsWith("http://", ignoreCase = true) == true
+
 /**
  * A series-specific Cloudflare challenge must be opened at the series URL,
  * not merely at the source homepage. Some hosts allow the homepage while
