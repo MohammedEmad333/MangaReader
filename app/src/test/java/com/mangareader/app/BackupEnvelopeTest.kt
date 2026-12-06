@@ -252,4 +252,27 @@ class BackupEnvelopeTest {
         assertTrue(backupPasswordProblem("short", "short")!!.contains("8"))
         assertTrue(backupPasswordProblem("long enough", "different!")!!.contains("match"))
     }
+
+    // ---------- format detection ----------
+
+    @Test fun writerPutsTheMarkerFirst() {
+        val env = String(BackupEnvelope.encryptWithKey(legacyBackup(), aesKey()))
+        assertTrue(env, env.startsWith("{\"yomuEncryptedBackup\":1,"))
+    }
+
+    @Test fun reformattedEnvelopeIsStillRecognised() {
+        val key = aesKey()
+        val env = BackupEnvelope.encryptWithKey(legacyBackup(), key)
+        // Re-serialised with another key order and indentation, as an editor might.
+        val pretty = ("\uFEFF\n  " + JSONObject(String(env)).toString(2)).toByteArray()
+        assertEquals(BackupProtection.DEVICE, BackupEnvelope.protectionOf(pretty))
+        assertArrayEquals(legacyBackup(), BackupEnvelope.open(pretty, null) { key })
+    }
+
+    @Test fun legacyBackupMentioningTheMarkerStaysLegacy() {
+        val legacy = JSONObject(String(legacyBackup()))
+            .put("note", "\"yomuEncryptedBackup\"").toString().toByteArray()
+        assertEquals(BackupProtection.NONE, BackupEnvelope.protectionOf(legacy))
+        assertArrayEquals(legacy, BackupEnvelope.open(legacy, null) { null })
+    }
 }

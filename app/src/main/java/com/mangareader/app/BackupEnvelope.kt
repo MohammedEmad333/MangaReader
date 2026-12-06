@@ -169,7 +169,24 @@ internal object BackupEnvelope {
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, nonce))
         cipher.updateAAD(associatedData(header))
         val ciphertext = cipher.doFinal(plaintext)
-        return header.put("ciphertext", b64(ciphertext)).toString().toByteArray(Charsets.UTF_8)
+        header.put("ciphertext", b64(ciphertext))
+        return serialize(header).toByteArray(Charsets.UTF_8)
+    }
+
+    /**
+     * JSON with the marker as the first key, whatever order the JSONObject
+     * implementation keeps (Android's keeps insertion order, the JVM's does
+     * not). Readers detect an envelope from the first bytes of the file, so a
+     * multi-megabyte ciphertext must never come before the marker.
+     */
+    private fun serialize(header: JSONObject): String {
+        val rest = JSONObject()
+        header.keys().forEach { k -> if (k != MARKER) rest.put(k, header.get(k)) }
+        val body = rest.toString()
+        return buildString {
+            append("{\"").append(MARKER).append("\":").append(header.getInt(MARKER))
+            if (body.length > 2) append(',').append(body, 1, body.length) else append('}')
+        }
     }
 
     private fun unseal(root: JSONObject, key: SecretKey, nonce: ByteArray, ciphertext: ByteArray): ByteArray =
@@ -206,12 +223,39 @@ internal object BackupEnvelope {
 
     /** An envelope root, or null when [bytes] is something else (e.g. a legacy backup). */
     private fun parseEnvelope(bytes: ByteArray): JSONObject? {
-        // Cheap pre-check: an envelope is small-headed JSON starting with its marker.
-        val head = String(bytes, 0, minOf(bytes.size, 256), Charsets.UTF_8)
-        if (!head.trimStart().startsWith("{") || !head.contains("\"$MARKER\"")) return null
-        val root = runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }.getOrNull()
+        // Cheap pre-check before any JSON parsing: a JSON object that contains
+        // the quoted marker somewhere. Key order is not assumed (a file may
+        // have been re-formatted); the root check below decides, so a legacy
+        // backup that merely contains the word in a value stays legacy.
+        if (firstNonBlankByte(bytes) != '{'.code.toByte() || !containsBytes(bytes, MARKER_BYTES)) return null
+        val root = runCatching { JSONObject(String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")) }.getOrNull()
             ?: throw BackupEnvelopeFormatException("The encrypted backup is damaged.")
         return root.takeIf { it.has(MARKER) }
+    }
+
+    private val MARKER_BYTES = "\"$MARKER\"".toByteArray(Charsets.UTF_8)
+
+    /** First byte after an optional UTF-8 BOM and JSON whitespace. */
+    private fun firstNonBlankByte(bytes: ByteArray): Byte? {
+        val bom = bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
+        for (i in (if (bom) 3 else 0) until bytes.size) {
+            when (bytes[i].toInt().toChar()) {
+                ' ', '\t', '\r', '\n' -> continue
+                else -> return bytes[i]
+            }
+        }
+        return null
+    }
+
+    private fun containsBytes(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty() || haystack.size < needle.size) return needle.isEmpty()
+        val first = needle[0]
+        outer@ for (i in 0..haystack.size - needle.size) {
+            if (haystack[i] != first) continue
+            for (j in 1 until needle.size) if (haystack[i + j] != needle[j]) continue@outer
+            return true
+        }
+        return false
     }
 
     private fun field(obj: JSONObject, name: String, exactSize: Int? = null): ByteArray {
