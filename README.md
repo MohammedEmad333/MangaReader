@@ -22,16 +22,15 @@ Anime episodes use the built-in Media3 player with stream selection, subtitles, 
 
 - JDK 17
 - Android SDK with API 36 available
-- Gradle 8.13 (the version pinned by CI; no Gradle Wrapper is committed)
+- No separate Gradle install: the committed Gradle Wrapper downloads Gradle 8.14.5 and checks its SHA-256
 - Android 7.0 / API 24 or newer
 
 ## Build
 
-Until the Gradle Wrapper is committed, use a local Gradle 8.13 installation:
-
 ```bash
-gradle testDebugUnitTest
-gradle assembleDebug
+./gradlew testDebugUnitTest
+./gradlew assembleDebug
+./gradlew assemblePreview   # non-debuggable build, see docs/adr/0004
 ```
 
 The debug APK is written to:
@@ -42,15 +41,17 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ## Continuous integration
 
-Every push to `main` runs the JVM unit tests and builds a debug APK. Successful main builds update the rolling GitHub prerelease tagged `latest`.
+Pull requests run validation, JVM unit tests and debug/preview APK builds with a read-only token and no secrets. The `build` check aggregates those stages and is required for merging.
 
-The release APK is optional and is built only from a manual workflow dispatch.
+Pushes to `main` run the same checks and nothing more: they never sign, publish or move a tag, so merging several pull requests does not produce intermediate releases.
+
+Releases are manual. **Actions → Build APK → Run workflow** on `main` signs the APKs with the persistent release key and verifies their signer; tick **release** to also build the release APK, and tick **publish** to publish them to the rolling `latest` prerelease. Publishing refuses a version that is not newer than the one already published or that has no `docs/releases/v<version>.md`, and moves the `latest` tag to the published commit only as a fast-forward. See [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md) and [ADR 0003](docs/adr/0003-github-actions-security.md).
 
 ## Signing
 
 Signing files are intentionally ignored by Git. Do not add `*.keystore`, `*.jks`, `*.p12`, or `keystore.properties` to the repository.
 
-The normal Android debug signing configuration is used for debug builds. Manual release builds reconstruct the signing keystore at runtime from GitHub Actions secrets. The release keystore is no longer tracked in the repository.
+Local and pull-request builds use the normal Android debug key. Manual workflow runs on `main` reconstruct the persistent release keystore from GitHub Actions secrets and sign every published APK (app and extensions) with it, so installed copies update in place. See [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md). The release keystore is not tracked in the repository.
 
 ## Tests
 
@@ -59,7 +60,7 @@ The project has JVM coverage for several deterministic logic paths, including ch
 Run tests with:
 
 ```bash
-gradle testDebugUnitTest
+./gradlew testDebugUnitTest
 ```
 
 ## Architecture notes
