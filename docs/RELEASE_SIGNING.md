@@ -33,7 +33,17 @@ Create:
 - `RELEASE_KEYSTORE_BASE64` — the complete base64-encoded keystore.
 - `RELEASE_KEYSTORE_PASSWORD` — the existing release keystore/key password expected by the Gradle signing configuration.
 
-The workflow decodes `RELEASE_KEYSTORE_BASE64` into `release.keystore` only for a manually requested release build.
+The workflow decodes `RELEASE_KEYSTORE_BASE64` into `release.keystore` for every build of `main` (push or manual run on main). It is never decoded for pull requests or other branches.
+
+The same key signs **every** APK published from main: the app's debug APK that users install from the `latest` release, the extension APKs in `repo/`, and the optional release APK. Android only accepts an update signed by the same certificate, so this key must never change.
+
+Its certificate SHA-256 is:
+
+```text
+55c2530072c03e5738d31cb005f60156a9b8170f3457c551abd88c8e0d391701
+```
+
+CI checks every APK it is about to publish against this value (`scripts/verify_apk.sh --signer`). To check an APK yourself: `apksigner verify --print-certs Yomu-*.apk`.
 
 ## 4. Verification completed
 
@@ -57,6 +67,14 @@ The release keystore is no longer tracked. The repository already ignores `*.key
 
 Removing the file from the current branch does **not** remove it from Git history.
 
+Audit (2026-12-06, every branch and tag): no `*.keystore`, `*.jks` or
+`*.p12` object is reachable in this repository's history, and the only
+password literal ever committed in a build file was the standard Android
+debug-keystore password (`debug.keystore`, removed in #7). The release key's
+password has always come from the environment. If a release keystore was ever
+pushed under another name or in rewritten history, the owner should treat it
+as exposed, because the repository is public and may have been cloned.
+
 A full history purge requires rewriting repository history (for example with `git filter-repo`) and force-pushing rewritten refs. That operation invalidates existing clones and should be scheduled separately after collaborators are informed.
 
-For a private repository, first moving active CI signing to secrets and deleting the key from the live tree is the safer incremental step.
+Rewriting history is not done by automation in this repository; it needs the owner's explicit decision.

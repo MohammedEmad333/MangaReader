@@ -48,3 +48,21 @@ Review open PRs and remote branches periodically. Before deleting a stale unmerg
 - **#403:** AVIF Coder 3.0.0 update; closed without merge because Build APK #1410 failed.
 
 Always consult live GitHub PR and workflow state for the latest status.
+
+## December 2026 branch review
+
+Six branches besides `main` existed on 2026-12-06. None has an open PR.
+Compared with `main` at `15b92a4` (patch-id comparison, `git cherry`):
+
+| Branch | Behind / ahead of main | Unique commits | Finding |
+|---|---|---|---|
+| `fix/asura-show-webview-during-stalled-load-v0337` | 7 / 0 | 0 | Fully merged (#518). Safe to delete. |
+| `fix/reader-reliability-0297` | 92 / 0 | 0 | Fully merged. Safe to delete. |
+| `perf/reader-initial-position-v0306` | 83 / 0 | 0 | Fully merged. Safe to delete. |
+| `perf/reader-inspection-cache-order-v0307` | 82 / 0 | 0 | Fully merged. Safe to delete. |
+| `perf/reader-progress-writes-v0302` | 87 / 0 | 0 | Fully merged. Safe to delete. |
+| `feat/backup-recovery-ux-v0322` | 67 / 5 | 5 | Unique work, never opened as a PR. Main has since gained its own, more complete versions of last-attempt status, health projection, bounded archive scan and safe retry. The one missing idea — coarse failure categories shown in Settings — was ported onto current code in the backup-encryption PR. **Keep the branch** (or archive it as a tag) until that PR merges; do not merge it, it would revert newer code. |
+
+No branch was deleted by this review. Deleting the five fully merged
+branches is safe and can be done by the owner; archive tags under
+`archive/2026-cleanup/` must be kept.
