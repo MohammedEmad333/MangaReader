@@ -12,8 +12,8 @@
 At minimum, run:
 
 ```bash
-gradle testDebugUnitTest
-gradle assembleDebug
+./gradlew testDebugUnitTest
+./gradlew assembleDebug
 ```
 
 For changes affecting source extensions or shrinking, also verify on a device:

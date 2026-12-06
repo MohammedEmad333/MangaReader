@@ -64,4 +64,4 @@ Prefer JVM tests for deterministic pure logic and data transformations. Instrume
 
 ## CI
 
-Pull requests and pushes to `main` run JVM tests and build the debug APK. Only pushes to `main` publish the rolling `latest` prerelease.
+Pull requests and pushes to `main` run JVM tests and build the debug and preview APKs. Only pushes to `main` sign with the release key and publish the rolling `latest` prerelease; see [ADR 0003](adr/0003-github-actions-security.md).
