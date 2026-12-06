@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12+ (API 31+) system backup policy. See docs/adr/0001-backup-encryption.md.
+
+    Cloud backup: nothing. Credentials are not confined to files that can be
+    named here: source_<id>.xml holds extension logins (dynamic names, no
+    wildcard support), manga_reader.xml can hold server passwords
+    (sources_json), and app_webview/ holds session cookies. Yomu's own
+    backups are encrypted and are the supported way to move data.
+
+    Device-to-device transfer: kept, minus caches. It is a direct, encrypted
+    transfer between the user's own devices during phone setup, and dropping
+    it would silently lose the library on migration. Android Keystore keys do
+    not transfer, so automatic backups made on the old phone cannot be opened
+    on the new one; password-protected manual backups can.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="app_webview/Default/Cache" />
+        <exclude domain="root" path="app_webview/Default/Code Cache" />
+    </device-transfer>
+</data-extraction-rules>
