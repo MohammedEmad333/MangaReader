@@ -87,6 +87,7 @@ internal fun DataBackupSettingsSection(
     lastBackup: Long,
     lastAttempt: Long,
     lastAttemptSucceeded: Boolean,
+    lastFailure: AutomaticBackupFailure?,
     onRetryAutomaticBackup: () -> Unit,
     onCheckSavedBackups: () -> Unit,
     customDirectorySelected: Boolean,
@@ -161,7 +162,7 @@ internal fun DataBackupSettingsSection(
             },
     )
 
-    val backupHealth = automaticBackupHealth(lastBackup, lastAttempt, lastAttemptSucceeded)
+    val backupHealth = automaticBackupHealth(lastBackup, lastAttempt, lastAttemptSucceeded, lastFailure)
     if (backupHealth.retryRecommended) {
         DataActionCard(
             title = "Automatic backup needs attention",

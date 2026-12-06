@@ -66,6 +66,7 @@ internal object Backup {
     private const val KEY_LAST = "backup_last_at"
     private const val KEY_ATTEMPT = "backup_last_attempt_at"
     private const val KEY_OUTCOME = "backup_last_attempt_succeeded"
+    private const val KEY_FAILURE = "backup_last_failure"
 
     /** How many automatic backups are kept in the folder before the oldest go. */
     private const val KEEP = 5
@@ -109,6 +110,10 @@ internal object Backup {
 
     fun lastAttemptSucceeded(context: Context): Boolean =
         prefs(context).getBoolean(KEY_OUTCOME, false)
+
+    /** Coarse category of the last failed attempt; null after a success. */
+    fun lastFailure(context: Context): AutomaticBackupFailure? =
+        AutomaticBackupFailure.from(prefs(context).getString(KEY_FAILURE, null))
 
     // ---------- scheduling ----------
 
@@ -212,35 +217,43 @@ internal object Backup {
      */
     fun runAutomatic(context: Context): Boolean {
         val attemptAt = System.currentTimeMillis()
-        val saved = runCatching {
-            val folder = backupsDir(context)
-            if (!StorageLocation.ensureWritable(folder)) return@runCatching false
-
+        val failure: AutomaticBackupFailure? = run {
+            val folder = runCatching { backupsDir(context) }.getOrNull()
+                ?: return@run AutomaticBackupFailure.STORAGE
+            if (!runCatching { StorageLocation.ensureWritable(folder) }.getOrDefault(false)) {
+                return@run AutomaticBackupFailure.STORAGE
+            }
             // Encrypted with this installation's Keystore key: no password
             // prompt for a background job, but readable only by this install.
-            val key = BackupDeviceKey.getOrCreate()
-            val plaintext = payload(context).toByteArray(Charsets.UTF_8)
-            val encrypted = BackupEnvelope.encryptWithKey(plaintext, key)
+            val key = runCatching { BackupDeviceKey.getOrCreate() }.getOrNull()
+                ?: return@run AutomaticBackupFailure.ENCRYPTION
+            val plaintext = runCatching { payload(context).toByteArray(Charsets.UTF_8) }.getOrNull()
+                ?: return@run AutomaticBackupFailure.DATA
+            val encrypted = runCatching { BackupEnvelope.encryptWithKey(plaintext, key) }.getOrNull()
             plaintext.fill(0)
-            AutomaticBackupFileWriter.writeVerified(
-                folder = folder,
-                bytes = encrypted,
-                timestamp = attemptAt,
-                keep = KEEP,
-                decode = { BackupEnvelope.open(it, password = null, deviceKey = { key }) },
-            )
-        }.getOrDefault(false)
+            if (encrypted == null) return@run AutomaticBackupFailure.ENCRYPTION
+            val saved = runCatching {
+                AutomaticBackupFileWriter.writeVerified(
+                    folder = folder,
+                    bytes = encrypted,
+                    timestamp = attemptAt,
+                    keep = KEEP,
+                    decode = { BackupEnvelope.open(it, password = null, deviceKey = { key }) },
+                )
+            }.getOrDefault(false)
+            if (saved) null else AutomaticBackupFailure.WRITE
+        }
+        val saved = failure == null
 
         // Commit the outcome so the settings screen can distinguish a missed
-        // backup from an old success. Do not overwrite the last-good timestamp
-        // on failure. Do not store paths, source settings or error details.
-        prefs(context).edit()
+        // backup from an old success, and say why. Do not overwrite the
+        // last-good timestamp on failure. Only a coarse category key is stored:
+        // no paths, source settings or error details.
+        val editor = prefs(context).edit()
             .putLong(KEY_ATTEMPT, attemptAt)
             .putBoolean(KEY_OUTCOME, saved)
-            .apply()
-        if (saved) {
-            prefs(context).edit().putLong(KEY_LAST, attemptAt).apply()
-        }
+        if (saved) editor.putLong(KEY_LAST, attemptAt).remove(KEY_FAILURE) else editor.putString(KEY_FAILURE, failure!!.key)
+        editor.apply()
         return saved
     }
 

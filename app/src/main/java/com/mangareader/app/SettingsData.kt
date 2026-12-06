@@ -117,6 +117,7 @@ internal fun DataSettings() {
     var lastBackup by remember { mutableStateOf(Backup.lastBackupAt(context)) }
     var lastAttempt by remember { mutableStateOf(Backup.lastAttemptAt(context)) }
     var lastAttemptSucceeded by remember { mutableStateOf(Backup.lastAttemptSucceeded(context)) }
+    var lastFailure by remember { mutableStateOf(Backup.lastFailure(context)) }
 
     // Re-read on every entry rather than held: All files access is granted on a
     // system screen this app doesn't own, and can be taken away on the same one
@@ -243,6 +244,7 @@ internal fun DataSettings() {
             lastBackup = lastBackup,
             lastAttempt = lastAttempt,
             lastAttemptSucceeded = lastAttemptSucceeded,
+            lastFailure = lastFailure,
             onRetryAutomaticBackup = {
                 busy = true
                 scope.launch {
@@ -252,6 +254,7 @@ internal fun DataSettings() {
                     lastBackup = Backup.lastBackupAt(context)
                     lastAttempt = Backup.lastAttemptAt(context)
                     lastAttemptSucceeded = Backup.lastAttemptSucceeded(context)
+                    lastFailure = Backup.lastFailure(context)
                     busy = false
                     message = if (success) {
                         "Verified automatic backup created successfully."
