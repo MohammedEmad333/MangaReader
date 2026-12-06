@@ -14,12 +14,12 @@ bt="$(ls -d "$bt"/*/ 2>/dev/null | sort -V | tail -n1)"
 [ -n "$bt" ] || { echo "::error::Android build-tools not found"; exit 1; }
 
 signer_of() {
-  # Output differs between build-tools versions ("Signer #1 certificate ...",
-  # "Signer (minSdkVersion=...) certificate ..."): take the first signer's
-  # SHA-256 line whatever its label.
+  # The label differs between build-tools versions: "Signer #1 certificate
+  # SHA-256 digest: <hex>" (36.0.0) or "V2 Signer: certificate SHA-256
+  # digest: <hex>" (newer). Take the first one, whatever its prefix.
   local out
   out="$("$bt/apksigner" verify --print-certs "$1")"
-  awk -F': ' '/^Signer.*certificate SHA-256 digest: / { print $2; exit }' <<< "$out"
+  awk '/Signer.*certificate SHA-256 digest: / { sub(/.*certificate SHA-256 digest: /, ""); print; exit }' <<< "$out"
 }
 
 "$bt/apksigner" verify "$apk"
