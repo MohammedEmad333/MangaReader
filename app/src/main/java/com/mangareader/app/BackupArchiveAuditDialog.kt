@@ -44,7 +44,7 @@ internal fun BackupArchiveAuditDialog(
         error = false
         audit = null
         val result = withContext(Dispatchers.IO) {
-            runCatching { auditAutomaticBackupArchives(Backup.backupsDir(context)) }
+            runCatching { auditAutomaticBackupArchives(Backup.backupsDir(context), open = Backup::openAutomaticArchive) }
         }
         result.fold(
             onSuccess = { audit = it },

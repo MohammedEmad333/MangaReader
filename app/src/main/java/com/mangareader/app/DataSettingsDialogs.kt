@@ -135,7 +135,14 @@ internal fun DataSettingsDialogs(
             title = { Text("Restore this backup?") },
             text = {
                 Text(
+                    (if (restoreVerification.protection == BackupProtection.NONE) {
+                        "WARNING: this backup is not encrypted. Anyone who had a copy of " +
+                            "this file could read its saved source logins and settings. " +
+                            "Restore it only if you trust where it came from, and delete " +
+                            "unprotected copies afterwards.\n\n"
+                    } else "") +
                     "Backup verified (read-only).\n" +
+                        "Protection: ${restoreVerification.protection.label()}\n" +
                         "Created by Yomu: ${restoreVerification.appVersion.ifBlank { "unknown" }}\n" +
                         "Preference stores: ${restoreVerification.storeCount}\n" +
                         "Settings: ${restoreVerification.settingCount}\n" +
@@ -208,3 +215,10 @@ internal fun DataSettingsDialogs(
         )
     }
 }
+
+internal fun BackupProtection.label(): String = when (this) {
+    BackupProtection.NONE -> "none (unencrypted)"
+    BackupProtection.PASSWORD -> "password-encrypted"
+    BackupProtection.DEVICE -> "encrypted with this device's key"
+}
+
