@@ -274,7 +274,7 @@ object ExtensionManager {
     /**
      * 2. INSTALL: Downloads the APK and opens Android's package installer.
      */
-    suspend fun install(
+    internal suspend fun install(
         context: Context,
         ext: Extension,
         approvals: Set<ExtensionTrustPolicy.Approval> = emptySet(),
