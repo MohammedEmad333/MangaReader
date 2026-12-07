@@ -33,6 +33,22 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
             }
         },
         text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (isCleartextSiteUrl(source.siteUrl())) {
+                // Shown where logins are typed. Must stay accurate: the network
+                // layer refuses Authorization headers and drops cookies on
+                // remote HTTP, but cannot see credentials an extension puts in
+                // a form body, query string or custom header.
+                Text(
+                    "This source uses unencrypted HTTP to a remote server. Yomu does not " +
+                        "send login (Authorization) headers or cookies to it, so sign-ins " +
+                        "that depend on them will not work. The extension may still send " +
+                        "what you type here in other ways that anyone on the network path " +
+                        "can read. Do not enter passwords or tokens you use anywhere else.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             if (items.isEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -105,6 +121,7 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
                         }
                     }
                 }
+            }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
