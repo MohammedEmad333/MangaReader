@@ -98,6 +98,16 @@ internal fun DataSettings() {
     var restoreImpact by remember { mutableStateOf<BackupRestoreImpact?>(null) }
     var currentRestoreFingerprint by remember { mutableStateOf<String?>(null) }
     var showBackupArchiveAudit by remember { mutableStateOf(false) }
+    // Backup passwords live only in memory, as CharArrays wiped after use.
+    var askNewBackupPassword by remember { mutableStateOf(false) }
+    var newBackupPassword by remember { mutableStateOf<CharArray?>(null) }
+    var restorePasswordFor by remember { mutableStateOf<Uri?>(null) }
+    var restorePasswordError by remember { mutableStateOf<String?>(null) }
+    var restorePassword by remember { mutableStateOf<CharArray?>(null) }
+    fun clearRestorePassword() {
+        restorePassword?.fill('\u0000')
+        restorePassword = null
+    }
     var busy by remember { mutableStateOf(false) }
     var storageBusy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -107,6 +117,7 @@ internal fun DataSettings() {
     var lastBackup by remember { mutableStateOf(Backup.lastBackupAt(context)) }
     var lastAttempt by remember { mutableStateOf(Backup.lastAttemptAt(context)) }
     var lastAttemptSucceeded by remember { mutableStateOf(Backup.lastAttemptSucceeded(context)) }
+    var lastFailure by remember { mutableStateOf(Backup.lastFailure(context)) }
 
     // Re-read on every entry rather than held: All files access is granted on a
     // system screen this app doesn't own, and can be taken away on the same one
@@ -141,25 +152,45 @@ internal fun DataSettings() {
         }
     }
 
-    fun previewRestore(uri: Uri) {
+    fun previewRestore(uri: Uri, password: CharArray? = null) {
         verifiedRestore = null
         restoreImpact = null
         currentRestoreFingerprint = null
         pendingRestore = uri
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { Backup.previewFrom(context, uri) }
+            val result = withContext(Dispatchers.IO) { Backup.previewFrom(context, uri, password) }
             busy = false
             result.fold(
                 onSuccess = {
+                    restorePassword = password
+                    restorePasswordFor = null
+                    restorePasswordError = null
                     verifiedRestore = it.report
                     restoreImpact = it.impact
                     currentRestoreFingerprint = it.currentStateFingerprint
                 },
                 onFailure = {
                     pendingRestore = null
-                    message = "Backup verification failed: " +
-                        (it.message ?: it::class.java.simpleName)
+                    when (it) {
+                        // Ask (again) rather than ending the flow.
+                        is BackupPasswordRequiredException -> {
+                            password?.fill('\u0000')
+                            restorePasswordError = null
+                            restorePasswordFor = uri
+                        }
+                        is BackupDecryptionException -> {
+                            password?.fill('\u0000')
+                            restorePasswordError = it.message
+                            restorePasswordFor = uri
+                        }
+                        else -> {
+                            password?.fill('\u0000')
+                            restorePasswordFor = null
+                            message = "Backup verification failed: " +
+                                (it.message ?: it::class.java.simpleName)
+                        }
+                    }
                 },
             )
         }
@@ -174,6 +205,11 @@ internal fun DataSettings() {
         onPendingMove = { pendingMove = it },
         onPendingRestore = { previewRestore(it) },
         onBusyChange = { busy = it },
+        takeBackupPassword = {
+            val taken = newBackupPassword
+            newBackupPassword = null
+            taken
+        },
     )
 
     SettingsColumn {
@@ -208,6 +244,7 @@ internal fun DataSettings() {
             lastBackup = lastBackup,
             lastAttempt = lastAttempt,
             lastAttemptSucceeded = lastAttemptSucceeded,
+            lastFailure = lastFailure,
             onRetryAutomaticBackup = {
                 busy = true
                 scope.launch {
@@ -217,6 +254,7 @@ internal fun DataSettings() {
                     lastBackup = Backup.lastBackupAt(context)
                     lastAttempt = Backup.lastAttemptAt(context)
                     lastAttemptSucceeded = Backup.lastAttemptSucceeded(context)
+                    lastFailure = Backup.lastFailure(context)
                     busy = false
                     message = if (success) {
                         "Verified automatic backup created successfully."
@@ -227,7 +265,7 @@ internal fun DataSettings() {
             },
             onCheckSavedBackups = { showBackupArchiveAudit = true },
             customDirectorySelected = customDir != null,
-            onCreateBackup = launchers.createBackup,
+            onCreateBackup = { askNewBackupPassword = true },
             onRestoreBackup = launchers.restoreBackup,
             onFrequencyChange = {
                 frequency = it
@@ -292,6 +330,40 @@ internal fun DataSettings() {
                         previewRestore(Uri.fromFile(file))
                     }
                 }
+            },
+        )
+    }
+
+    if (askNewBackupPassword) {
+        BackupPasswordDialog(
+            title = "Protect this backup",
+            explanation = "The backup includes source settings, which can contain logins, so it is " +
+                "encrypted with this password (AES-256). You will need it to restore. " +
+                "Yomu does not store it and cannot recover it.",
+            confirm = true,
+            onDismiss = { askNewBackupPassword = false },
+            onPassword = { chars ->
+                askNewBackupPassword = false
+                newBackupPassword?.fill('\u0000')
+                newBackupPassword = chars
+                launchers.createBackup()
+            },
+        )
+    }
+
+    restorePasswordFor?.let { uri ->
+        BackupPasswordDialog(
+            title = "Backup password",
+            explanation = "This backup is encrypted. Enter the password that was chosen when it was created.",
+            confirm = false,
+            error = restorePasswordError,
+            onDismiss = {
+                restorePasswordFor = null
+                restorePasswordError = null
+            },
+            onPassword = { chars ->
+                restorePasswordFor = null
+                previewRestore(uri, chars)
             },
         )
     }
@@ -372,6 +444,7 @@ internal fun DataSettings() {
             verifiedRestore = null
             restoreImpact = null
             currentRestoreFingerprint = null
+            clearRestorePassword()
         },
         onConfirmRestore = { restoreUri ->
             pendingRestore = null
@@ -380,14 +453,21 @@ internal fun DataSettings() {
             verifiedRestore = null
             restoreImpact = null
             currentRestoreFingerprint = null
+            val password = restorePassword
+            restorePassword = null
             busy = true
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    Backup.restoreFrom(
-                        context, restoreUri,
-                        expectedFingerprint = fingerprint,
-                        expectedCurrentStateFingerprint = localFingerprint,
-                    )
+                    try {
+                        Backup.restoreFrom(
+                            context, restoreUri,
+                            expectedFingerprint = fingerprint,
+                            expectedCurrentStateFingerprint = localFingerprint,
+                            password = password,
+                        )
+                    } finally {
+                        password?.fill('\u0000')
+                    }
                 }
                 busy = false
                 result.fold(

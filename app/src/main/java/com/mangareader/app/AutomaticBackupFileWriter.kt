@@ -9,7 +9,9 @@ import java.util.UUID
 
 /**
  * Publish an automatic backup only after both the generated payload and the
- * on-disk bytes pass the same validation as a real restore.
+ * on-disk bytes pass the same validation as a real restore. For an encrypted
+ * backup, [decode] decrypts first, so the published file is proven to be
+ * decryptable with this installation's key before any older one is pruned.
  *
  * A failed write never prunes old backups or advances the last-backup timestamp.
  * Unique filenames avoid replacing an existing backup when two runs land in
@@ -23,13 +25,15 @@ internal object AutomaticBackupFileWriter {
         timestamp: Long,
         keep: Int = 5,
         beforePublish: (File) -> Unit = {},
+        /** Turns on-disk bytes back into the plaintext payload (decryption for encrypted backups). */
+        decode: (ByteArray) -> ByteArray = { it },
     ): Boolean {
         if (!folder.isDirectory || keep <= 0) return false
 
         // Check the input *before* touching the backup directory or its
         // previously saved archives.
         val fingerprint = runCatching {
-            BackupVerification.validate(bytes).report.fingerprint
+            BackupVerification.validate(decode(bytes)).report.fingerprint
         }.getOrElse { return false }
 
         val temp = runCatching {
@@ -47,7 +51,7 @@ internal object AutomaticBackupFileWriter {
 
             fun verify(file: File): Boolean {
                 val actual = file.inputStream().use {
-                    BackupVerification.validate(BackupVerification.readBounded(it)).report.fingerprint
+                    BackupVerification.validate(decode(BackupVerification.readBounded(it))).report.fingerprint
                 }
                 return actual == fingerprint
             }
