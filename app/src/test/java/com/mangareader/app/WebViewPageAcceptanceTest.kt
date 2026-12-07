@@ -45,4 +45,8 @@ class WebViewPageAcceptanceTest {
         assertTrue(CLOUDFLARE_CHALLENGE_DETECT_SCRIPT.contains("cf-turnstile-response"))
         assertTrue(CLOUDFLARE_CHALLENGE_DETECT_SCRIPT.contains("challenges.cloudflare.com"))
     }
+
+    @Test fun networkFailureIsNeverAccepted() {
+        assertFalse(shouldAcceptWebViewPage(MAIN_FRAME_NETWORK_ERROR, challengeDetected = false))
+    }
 }
