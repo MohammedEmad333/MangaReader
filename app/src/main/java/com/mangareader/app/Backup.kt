@@ -38,6 +38,11 @@ import java.util.concurrent.TimeUnit
  * has to survive a pref key being renamed. [VERSION] is here for the second
  * one. Restore drops anything it doesn't recognise rather than failing.
  *
+ * **Files on disk are encrypted** ([BackupEnvelope]): manual backups with a
+ * user password (portable), automatic ones with a Keystore key that belongs to
+ * this installation ([BackupDeviceKey]). Older unencrypted backups still
+ * restore, behind a warning.
+ *
  * **Downloaded chapters are not in it.** They're page images under `filesDir`,
  * measured in gigabytes, and a backup that big isn't a backup. What is included
  * is the chapter *lists*, so a restored library opens offline; the pages come
@@ -61,6 +66,7 @@ internal object Backup {
     private const val KEY_LAST = "backup_last_at"
     private const val KEY_ATTEMPT = "backup_last_attempt_at"
     private const val KEY_OUTCOME = "backup_last_attempt_succeeded"
+    private const val KEY_FAILURE = "backup_last_failure"
 
     /** How many automatic backups are kept in the folder before the oldest go. */
     private const val KEEP = 5
@@ -104,6 +110,10 @@ internal object Backup {
 
     fun lastAttemptSucceeded(context: Context): Boolean =
         prefs(context).getBoolean(KEY_OUTCOME, false)
+
+    /** Coarse category of the last failed attempt; null after a success. */
+    fun lastFailure(context: Context): AutomaticBackupFailure? =
+        AutomaticBackupFailure.from(prefs(context).getString(KEY_FAILURE, null))
 
     // ---------- scheduling ----------
 
@@ -156,12 +166,46 @@ internal object Backup {
             .toString()
     }
 
-    /** Manual "Create backup": writes to a file the user picked. */
-    fun writeTo(context: Context, uri: Uri): Result<Unit> = runCatching {
-        val bytes = payload(context).toByteArray()
-        context.contentResolver.openOutputStream(uri, "wt")
-            ?.use { it.write(bytes) }
-            ?: error("Couldn't open the file for writing")
+    /**
+     * Manual "Create backup": writes a password-encrypted file the user picked.
+     *
+     * The payload includes `source_<id>` stores, which can hold source logins,
+     * so it is never written unencrypted. The password is used only to derive
+     * the key; it is never stored or logged. [password] is wiped afterwards.
+     */
+    fun writeTo(context: Context, uri: Uri, password: CharArray): Result<Unit> = runCatching {
+        try {
+            val plaintext = payload(context).toByteArray(Charsets.UTF_8)
+            val bytes = BackupEnvelope.encryptWithPassword(plaintext, password)
+            plaintext.fill(0)
+            // Prove the file can be read back with the same password before
+            // reporting success.
+            BackupVerification.open(bytes, password)
+            context.contentResolver.openOutputStream(uri, "wt")
+                ?.use { it.write(bytes) }
+                ?: error("Couldn't open the file for writing")
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    /** Opens one automatic archive with this installation's Keystore key (legacy plain files pass through). */
+    fun openAutomaticArchive(bytes: ByteArray): ValidatedYomuBackup =
+        BackupVerification.open(bytes, password = null, deviceKey = BackupDeviceKey::existing)
+
+    /** Reads only the protection mode of a picked file, so the UI knows whether to ask for a password. */
+    fun protectionOf(context: Context, uri: Uri): Result<BackupProtection> = runCatching {
+        val bytes = context.contentResolver.openInputStream(uri)
+            ?.use { BackupVerification.readBounded(it) }
+            ?: error("Couldn't open the file")
+        BackupEnvelope.protectionOf(bytes)
+    }
+
+    private fun openFrom(context: Context, uri: Uri, password: CharArray?): ValidatedYomuBackup {
+        val bytes = context.contentResolver.openInputStream(uri)
+            ?.use { BackupVerification.readBounded(it) }
+            ?: error("Couldn't open the file")
+        return BackupVerification.open(bytes, password, BackupDeviceKey::existing)
     }
 
     /**
@@ -173,28 +217,43 @@ internal object Backup {
      */
     fun runAutomatic(context: Context): Boolean {
         val attemptAt = System.currentTimeMillis()
-        val saved = runCatching {
-            val folder = backupsDir(context)
-            if (!StorageLocation.ensureWritable(folder)) return@runCatching false
-
-            AutomaticBackupFileWriter.writeVerified(
-                folder = folder,
-                bytes = payload(context).toByteArray(Charsets.UTF_8),
-                timestamp = attemptAt,
-                keep = KEEP,
-            )
-        }.getOrDefault(false)
+        val failure: AutomaticBackupFailure? = run {
+            val folder = runCatching { backupsDir(context) }.getOrNull()
+                ?: return@run AutomaticBackupFailure.STORAGE
+            if (!runCatching { StorageLocation.ensureWritable(folder) }.getOrDefault(false)) {
+                return@run AutomaticBackupFailure.STORAGE
+            }
+            // Encrypted with this installation's Keystore key: no password
+            // prompt for a background job, but readable only by this install.
+            val key = runCatching { BackupDeviceKey.getOrCreate() }.getOrNull()
+                ?: return@run AutomaticBackupFailure.ENCRYPTION
+            val plaintext = runCatching { payload(context).toByteArray(Charsets.UTF_8) }.getOrNull()
+                ?: return@run AutomaticBackupFailure.DATA
+            val encrypted = runCatching { BackupEnvelope.encryptWithKey(plaintext, key) }.getOrNull()
+            plaintext.fill(0)
+            if (encrypted == null) return@run AutomaticBackupFailure.ENCRYPTION
+            val saved = runCatching {
+                AutomaticBackupFileWriter.writeVerified(
+                    folder = folder,
+                    bytes = encrypted,
+                    timestamp = attemptAt,
+                    keep = KEEP,
+                    decode = { BackupEnvelope.open(it, password = null, deviceKey = { key }) },
+                )
+            }.getOrDefault(false)
+            if (saved) null else AutomaticBackupFailure.WRITE
+        }
+        val saved = failure == null
 
         // Commit the outcome so the settings screen can distinguish a missed
-        // backup from an old success. Do not overwrite the last-good timestamp
-        // on failure. Do not store paths, source settings or error details.
-        prefs(context).edit()
+        // backup from an old success, and say why. Do not overwrite the
+        // last-good timestamp on failure. Only a coarse category key is stored:
+        // no paths, source settings or error details.
+        val editor = prefs(context).edit()
             .putLong(KEY_ATTEMPT, attemptAt)
             .putBoolean(KEY_OUTCOME, saved)
-            .apply()
-        if (saved) {
-            prefs(context).edit().putLong(KEY_LAST, attemptAt).apply()
-        }
+        if (saved) editor.putLong(KEY_LAST, attemptAt).remove(KEY_FAILURE) else editor.putString(KEY_FAILURE, failure!!.key)
+        editor.apply()
         return saved
     }
 
@@ -208,11 +267,8 @@ internal object Backup {
      * Clearing first is what makes a restore a restore — merging would leave a
      * series in the library that the backup had deleted.
      */
-    fun verifyFrom(context: Context, uri: Uri): Result<BackupVerificationReport> = runCatching {
-        val bytes = context.contentResolver.openInputStream(uri)
-            ?.use { BackupVerification.readBounded(it) }
-            ?: error("Couldn't open the file")
-        BackupVerification.validate(bytes).report
+    fun verifyFrom(context: Context, uri: Uri, password: CharArray? = null): Result<BackupVerificationReport> = runCatching {
+        openFrom(context, uri, password).report
     }
 
     /**
@@ -220,11 +276,8 @@ internal object Backup {
      * Only backup-listed stores are compared; device-local and worker-owned values stay local.
      * The final restore revalidates the complete file and its fingerprint.
      */
-    fun previewFrom(context: Context, uri: Uri): Result<BackupRestorePreview> = runCatching {
-        val bytes = context.contentResolver.openInputStream(uri)
-            ?.use { BackupVerification.readBounded(it) }
-            ?: error("Couldn't open the file")
-        val verified = BackupVerification.validate(bytes)
+    fun previewFrom(context: Context, uri: Uri, password: CharArray? = null): Result<BackupRestorePreview> = runCatching {
+        val verified = openFrom(context, uri, password)
         val localState = verified.stores.keys.associateWith { name ->
             context.applicationContext
                 .getSharedPreferences(name, Context.MODE_PRIVATE).all.toMap()
@@ -250,13 +303,12 @@ internal object Backup {
         uri: Uri,
         expectedFingerprint: String? = null,
         expectedCurrentStateFingerprint: String? = null,
+        password: CharArray? = null,
         /** Android device tests can simulate an interruption after a prior store commits. */
         beforeStoreCommit: (String) -> Unit = {},
     ): Result<Int> = runCatching {
-        val bytes = context.contentResolver.openInputStream(uri)
-            ?.use { BackupVerification.readBounded(it) }
-            ?: error("Couldn't open the file")
-        val verified = BackupVerification.validate(bytes)
+        // Decrypted and fully validated before anything local is touched.
+        val verified = openFrom(context, uri, password)
         if (expectedFingerprint != null) {
             require(verified.report.fingerprint == expectedFingerprint) {
                 "The backup file changed since verification. Inspect it again before restoring."

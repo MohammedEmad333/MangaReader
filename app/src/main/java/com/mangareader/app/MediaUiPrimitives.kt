@@ -65,7 +65,7 @@ fun CoverImage(
                 contentScale = ContentScale.Crop,
                 onError = { state ->
                     val cause = state.result.throwable
-                    if (BuildConfig.DEBUG) {
+                    if (BuildConfig.DIAGNOSTICS) {
                         failure = cause.message ?: cause::class.java.simpleName
                     }
                     if (seriesId != null && isMissingImage(cause)) {
@@ -74,7 +74,7 @@ fun CoverImage(
                 },
             )
 
-            if (BuildConfig.DEBUG && failure != null) {
+            if (BuildConfig.DIAGNOSTICS && failure != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

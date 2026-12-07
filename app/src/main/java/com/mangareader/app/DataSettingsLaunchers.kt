@@ -29,6 +29,8 @@ internal fun rememberDataSettingsLaunchers(
     onPendingMove: (Pair<File, File>) -> Unit,
     onPendingRestore: (Uri) -> Unit,
     onBusyChange: (Boolean) -> Unit,
+    /** The password chosen for the backup being created; taken once, then wiped here. */
+    takeBackupPassword: () -> CharArray?,
 ): DataSettingsLaunchers {
     val accessLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -81,18 +83,23 @@ internal fun rememberDataSettingsLaunchers(
     val createPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri: Uri? ->
-        if (uri != null) {
-            onBusyChange(true)
-            scope.launch {
-                val result = withContext(Dispatchers.IO) { Backup.writeTo(context, uri) }
-                onMessage(
-                    result.fold(
-                        { "Backup saved" },
-                        { "Backup failed: ${it.message ?: it::class.java.simpleName}" }
-                    )
+        val password = takeBackupPassword()
+        if (uri == null || password == null) {
+            password?.fill('\u0000')
+            if (uri != null) onMessage("Backup failed: no password was set.")
+            return@rememberLauncherForActivityResult
+        }
+        onBusyChange(true)
+        scope.launch {
+            // writeTo wipes the password when it is done with it.
+            val result = withContext(Dispatchers.IO) { Backup.writeTo(context, uri, password) }
+            onMessage(
+                result.fold(
+                    { "Encrypted backup saved. Keep the password safe — it cannot be recovered." },
+                    { "Backup failed: ${it.message ?: it::class.java.simpleName}" }
                 )
-                onBusyChange(false)
-            }
+            )
+            onBusyChange(false)
         }
     }
 

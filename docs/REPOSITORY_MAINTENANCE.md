@@ -16,8 +16,8 @@ This document describes the current repository workflow and the November 2026 br
 Requirements and build commands are maintained in [the repository README](../README.md).
 
 ```bash
-gradle testDebugUnitTest
-gradle assembleDebug
+./gradlew testDebugUnitTest
+./gradlew assembleDebug
 ```
 
 For changes affecting external extensions, reader persistence, downloads or filesystem access, also run relevant manual Android-device checks.

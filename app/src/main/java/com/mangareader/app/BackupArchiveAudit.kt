@@ -36,6 +36,8 @@ internal data class BackupArchiveAudit(
 internal fun auditAutomaticBackupArchives(
     folder: File,
     limit: Int = 100,
+    /** Opens one archive's bytes; decrypts automatic backups with this installation's key. */
+    open: (ByteArray) -> ValidatedYomuBackup = { BackupVerification.validate(it) },
 ): BackupArchiveAudit {
     require(limit in 1..1000) { "Invalid archive audit limit." }
     if (!folder.isDirectory) {
@@ -64,7 +66,7 @@ internal fun auditAutomaticBackupArchives(
         } else {
             val result = runCatching {
                 selectable.inputStream().use { stream ->
-                    BackupVerification.validate(BackupVerification.readBounded(stream)).report
+                    open(BackupVerification.readBounded(stream)).report
                 }
             }
             result.fold(
@@ -78,11 +80,18 @@ internal fun auditAutomaticBackupArchives(
                 },
                 onFailure = {
                     // Exception messages from JSON parsers may contain raw
-                    // backup text. Deliberately do not expose them here.
+                    // backup text. Deliberately do not expose them here; only
+                    // our own envelope messages are fixed, safe strings.
                     BackupArchiveEntry(
                         fileName = name,
                         status = BackupArchiveStatus.INVALID,
-                        reason = "File failed backup verification.",
+                        reason = when (it) {
+                            is BackupDeviceKeyUnavailableException ->
+                                "Encrypted by a previous installation; it cannot be opened here."
+                            is BackupPasswordRequiredException ->
+                                "Password-protected; restore it with \"Restore backup\" instead."
+                            else -> "File failed backup verification."
+                        },
                     )
                 },
             )

@@ -127,7 +127,7 @@ internal fun AdvancedSettings() {
         SettingsActionCard(
             title = "Yomu",
             summary = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})" +
-                if (BuildConfig.DEBUG) " · debug" else "",
+                if (BuildConfig.BUILD_TYPE != "release") " · ${BuildConfig.BUILD_TYPE}" else "",
         )
         SettingsActionCard(
             title = "Sources",
