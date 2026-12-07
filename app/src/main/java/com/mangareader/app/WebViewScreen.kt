@@ -1,6 +1,8 @@
 package com.mangareader.app
 
 import android.annotation.SuppressLint
+import android.webkit.WebSettings
+import android.os.Build
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.View
@@ -8,6 +10,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -36,6 +39,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +79,44 @@ import kotlinx.coroutines.delay
  * even though the visible page loaded. A successful, same-host main-frame load
  * therefore syncs both the browser cookies and its UA before retrying Yomu.
  */
+/**
+ * Owns the one WebView of a [ChallengeWebViewScreen].
+ *
+ * Every access goes through [view], which is null before the factory runs and
+ * after [destroy], so no callback can touch a destroyed WebView. Plain fields
+ * that nothing renders are not snapshot state.
+ */
+@Stable
+private class ChallengeWebViewHolder {
+    var view: WebView? by mutableStateOf(null)
+        private set
+
+    /** Bumped to replace a WebView whose renderer died with a fresh one. */
+    var generation by mutableIntStateOf(0)
+        private set
+
+    fun attach(webView: WebView) {
+        view = webView
+    }
+
+    /** Detach, stop and destroy. Safe to call more than once and for a stale view. */
+    fun destroy(target: WebView? = view) {
+        if (target == null) return
+        if (target === view) view = null
+        runCatching {
+            target.stopLoading()
+            target.webChromeClient = null
+            (target.parent as? ViewGroup)?.removeView(target)
+            target.destroy()
+        }
+    }
+
+    fun recreate() {
+        destroy()
+        generation++
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,147 +126,187 @@ internal fun ChallengeWebViewScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var progress by remember { mutableIntStateOf(0) }
-    var solved by remember { mutableStateOf(false) }
-    var clearancePresent by remember(url) { mutableStateOf(hasClearanceCookie(url)) }
+    val expectedHost = remember(url) { hostOf(url) }
+    val holder = remember(url) { ChallengeWebViewHolder() }
+
+    var progress by remember(url) { mutableIntStateOf(0) }
+    var solved by remember(url) { mutableStateOf(false) }
+    var clearancePresent by remember(url) { mutableStateOf(false) }
     var browserPageReady by remember(url) { mutableStateOf(false) }
     var mainFrameHttpStatusCode by remember(url) { mutableIntStateOf(0) }
+    // The page actually on screen. After a redirect this is what is trusted,
+    // never the URL the screen was opened with.
+    var currentPageUrl by remember(url) { mutableStateOf<String?>(null) }
+    var blockedNavigation by remember(url) { mutableStateOf<String?>(null) }
+    var loadFailure by remember(url) { mutableStateOf<String?>(null) }
 
-    // The renderer is a separate process and can die under us. When it does the
-    // WebView is unusable and must not be touched again — but the screen is
-    // still here, so it says so and offers the way out rather than showing a
-    // blank rectangle. See the client below for why not handling this at all
-    // would close the app.
+    // The renderer is a separate process and can die under us. Its WebView is
+    // then unusable; the screen says so and offers a fresh one.
     var rendererDied by remember(url) { mutableStateOf(false) }
 
     // The UA this WebView presents. Read rather than set. Once this exact
     // host's page is accessible, OkHttp reuses the same UA for its requests.
     var nativeUserAgent by remember(url) { mutableStateOf<String?>(null) }
 
-    val webView = remember(url) {
-        // This screen is entered only after the source request was challenged.
-        // If cf_clearance is still present, Cloudflare has already rejected that
-        // session. Drop it (and its bound UA) before loading the challenge so a
-        // fresh verification can actually be issued.
-        if (hasClearanceCookie(url)) {
-            clearClearanceCookie(url)
-            clearancePresent = false
-            ClearanceUserAgents.remove(context, hostOf(url))
-        }
-
+    fun createWebView(): WebView {
         val view = WebView(context)
-        view.settings.javaScriptEnabled = true
-        view.settings.domStorageEnabled = true
-        view.settings.useWideViewPort = true
-        view.settings.loadWithOverviewMode = true
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            // Nothing here needs local files or content providers, and a
+            // challenge page has no business reaching them.
+            allowFileAccess = false
+            allowContentAccess = false
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            setGeolocationEnabled(false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) safeBrowsingEnabled = true
+        }
         nativeUserAgent = view.settings.userAgentString
         CookieManager.getInstance().let { cookies ->
             cookies.setAcceptCookie(true)
             cookies.setAcceptThirdPartyCookies(view, true)
         }
-        // Keeps navigation inside this WebView. Without a client set, a redirect
-        // can be handed to the system browser — where the user would solve the
-        // challenge into Chrome's cookie store, which this app cannot read.
-        //
-        // And it answers for a dead renderer. That runs in its own sandboxed
-        // process; if it dies and nothing claims to have handled it, Android
-        // kills the app — with no Java exception, so CrashLog never sees it and
-        // the user just watches the app vanish. Returning true keeps us alive.
+        // A client keeps navigation inside this WebView — without one a redirect
+        // can be handed to the system browser, whose cookie store this app
+        // cannot read — and decides which navigations are allowed at all.
         view.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(
-                view: WebView?,
-                pageUrl: String?,
-                favicon: Bitmap?
-            ) {
-                if (
-                    pageUrl != null &&
-                    isSameHostOrSubdomain(hostOf(url), hostOf(pageUrl))
-                ) {
-                    mainFrameHttpStatusCode = 200
-                    browserPageReady = false
+            override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean {
+                if (request == null || !request.isForMainFrame) return false
+                return when (val d = ChallengeNavigationPolicy.decide(expectedHost, request.url?.toString())) {
+                    ChallengeNavigationPolicy.Decision.Allow -> false
+                    is ChallengeNavigationPolicy.Decision.Block -> {
+                        blockedNavigation = d.reason
+                        true
+                    }
                 }
             }
 
+            override fun onPageStarted(v: WebView?, pageUrl: String?, favicon: Bitmap?) {
+                if (v == null || v !== holder.view) return
+                currentPageUrl = pageUrl
+                browserPageReady = false
+                loadFailure = null
+                if (ChallengeNavigationPolicy.maySyncSession(expectedHost, pageUrl)) {
+                    mainFrameHttpStatusCode = 200
+                }
+            }
+
+            override fun doUpdateVisitedHistory(v: WebView?, pageUrl: String?, isReload: Boolean) {
+                if (v != null && v === holder.view) currentPageUrl = pageUrl
+            }
+
             override fun onReceivedHttpError(
-                view: WebView?,
+                v: WebView?,
                 request: WebResourceRequest?,
                 errorResponse: WebResourceResponse?
             ) {
+                if (v == null || v !== holder.view) return
                 if (
                     request?.isForMainFrame == true &&
-                    isSameHostOrSubdomain(hostOf(url), request.url.host.orEmpty())
+                    isSameHostOrSubdomain(expectedHost, request.url.host.orEmpty())
                 ) {
                     mainFrameHttpStatusCode = errorResponse?.statusCode ?: 599
                 }
             }
 
-            override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                if (
-                    view == null ||
-                    finishedUrl.isNullOrBlank() ||
-                    !isSameHostOrSubdomain(hostOf(url), hostOf(finishedUrl))
-                ) {
-                    return
-                }
+            // Network-level failures (DNS, refused connection, TLS, offline)
+            // never reach onReceivedHttpError. Without this, Chromium's own
+            // "site can't be reached" page finished loading with the
+            // optimistic 200 from onPageStarted and was accepted as the site.
+            override fun onReceivedError(v: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                if (v == null || v !== holder.view || request?.isForMainFrame != true) return
+                mainFrameHttpStatusCode = MAIN_FRAME_NETWORK_ERROR
+                browserPageReady = false
+                loadFailure = error?.description?.toString()?.takeIf { it.isNotBlank() } ?: "network error"
+            }
+
+            override fun onPageFinished(v: WebView?, finishedUrl: String?) {
+                if (v == null || v !== holder.view) return
+                currentPageUrl = finishedUrl ?: currentPageUrl
+                if (!ChallengeNavigationPolicy.maySyncSession(expectedHost, finishedUrl)) return
 
                 val responseCode = mainFrameHttpStatusCode
-                view.evaluateJavascript(CLOUDFLARE_CHALLENGE_DETECT_SCRIPT) { result ->
-                    if (rendererDied) return@evaluateJavascript
-                    val challengeDetected = result == "true"
-                    if (shouldAcceptWebViewPage(responseCode, challengeDetected)) {
+                v.evaluateJavascript(CLOUDFLARE_CHALLENGE_DETECT_SCRIPT) { result ->
+                    // The view may have been destroyed, replaced or navigated
+                    // away while the script ran.
+                    if (v !== holder.view || rendererDied) return@evaluateJavascript
+                    if (!ChallengeNavigationPolicy.maySyncSession(expectedHost, v.url)) return@evaluateJavascript
+                    if (shouldAcceptWebViewPage(responseCode, result == "true")) {
                         browserPageReady = true
                     }
                 }
             }
 
-            override fun onRenderProcessGone(
-                v: WebView?,
-                detail: RenderProcessGoneDetail?
-            ): Boolean {
-                rendererDied = true
-                // Detached before destroying: a WebView still in the hierarchy
-                // must not be destroyed, and the composition is about to stop
-                // drawing it anyway.
-                runCatching {
-                    (v?.parent as? ViewGroup)?.removeView(v)
-                    v?.destroy()
-                }
+            // Not answering this lets Android kill the whole app, with no Java
+            // exception for CrashLog to see. Returning true keeps us alive.
+            override fun onRenderProcessGone(v: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                if (v === holder.view) rendererDied = true
+                holder.destroy(v)
                 return true
             }
         }
         view.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(v: WebView?, newProgress: Int) {
-                progress = newProgress
+                if (v === holder.view) progress = newProgress
             }
         }
+        return view
+    }
+
+    // Loading is an effect of a WebView existing, not something done while
+    // composing. Re-runs for a replacement WebView after renderer death.
+    LaunchedEffect(holder.view, url) {
+        val view = holder.view ?: return@LaunchedEffect
+        // Only reached after the source request was challenged, so an existing
+        // cf_clearance is one Cloudflare already rejected. Drop it (and its
+        // bound UA) so a fresh verification can be issued.
+        if (hasClearanceCookie(url)) {
+            clearClearanceCookie(url)
+            ClearanceUserAgents.remove(context, expectedHost)
+        }
+        clearancePresent = false
+        browserPageReady = false
+        mainFrameHttpStatusCode = 0
+        // The first load does not pass through shouldOverrideUrlLoading, so
+        // apply the same policy here: a remote http:// page is never opened.
+        val initial = ChallengeNavigationPolicy.decide(expectedHost, url)
+        if (initial is ChallengeNavigationPolicy.Decision.Block) {
+            blockedNavigation = initial.reason
+            return@LaunchedEffect
+        }
         view.loadUrl(url)
-        view
     }
 
     // A cookie is the strongest success signal, but not the only one: Asura can
     // serve the complete manga page to WebView without issuing cf_clearance.
-    // In that case the successful main-frame response is enough to sync the
-    // shared browser cookies and native UA before OkHttp retries.
-    LaunchedEffect(url) {
-        while (!rendererDied) {
-            clearancePresent = hasClearanceCookie(url)
-            if (clearancePresent || browserPageReady) break
+    // Either way the session is only synced while the page on screen is the
+    // source's own host.
+    LaunchedEffect(url, holder.generation) {
+        while (true) {
+            if (!rendererDied && holder.view != null) {
+                clearancePresent = hasClearanceCookie(url)
+                val onSourceHost = ChallengeNavigationPolicy.maySyncSession(expectedHost, currentPageUrl)
+                if (onSourceHost && (clearancePresent || browserPageReady)) break
+            }
             delay(POLL_MS)
         }
-        if (rendererDied || (!clearancePresent && !browserPageReady)) return@LaunchedEffect
 
         runCatching { CookieManager.getInstance().flush() }
-        // Reuse the exact UA that loaded this host in WebView. This is required
-        // both for UA-bound Cloudflare clearance and for hosts that allow the
-        // browser page but reject the app's desktop default UA.
         nativeUserAgent?.let { ua ->
-            runCatching { ClearanceUserAgents.set(context, hostOf(url), ua) }
+            runCatching { ClearanceUserAgents.set(context, expectedHost, ua) }
         }
         // The hidden OkHttp attempt may have recorded a 60-second host cooldown
-        // before the user opened this visible WebView. Clear that shared state
-        // before returning, otherwise the immediate chapter retry is rejected
-        // without making a network request.
-        CloudflareChallengeBackoff.clearHost(hostOf(url))
+        // before the user opened this visible WebView. Clear it, otherwise the
+        // immediate retry is rejected without making a network request.
+        CloudflareChallengeBackoff.clearHost(expectedHost)
         solved = true
         // A beat so the user sees the challenge complete rather than the screen
         // vanishing out from under the tap.
@@ -231,49 +314,50 @@ internal fun ChallengeWebViewScreen(
         onSolved()
     }
 
-    DisposableEffect(webView) {
+    // The one place the WebView is torn down when the screen leaves, so it
+    // cannot outlive (and leak) the Activity it was created with.
+    DisposableEffect(holder) {
         onDispose {
             runCatching { CookieManager.getInstance().flush() }
-            // Already destroyed on the renderer-death path. Destroying twice is
-            // not something to rely on being harmless.
-            if (!rendererDied) {
-                runCatching {
-                    webView.stopLoading()
-                    webView.destroy()
-                }
-            }
+            holder.destroy()
         }
     }
 
     // The toolbar arrow and Android Back both navigate WebView history first.
-    // Never query a renderer after it has been destroyed.
     fun navigateBack() {
-        if (!rendererDied && webView.canGoBack()) webView.goBack() else onBack()
+        val view = holder.view
+        if (!rendererDied && view != null && view.canGoBack()) view.goBack() else onBack()
     }
     BackHandler { navigateBack() }
+
+    val shownHost = ChallengeNavigationPolicy.actualHost(currentPageUrl) ?: expectedHost
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
             title = {
+                // The host actually displayed, so a redirect is visible.
                 Text(
-                    text = hostOf(url),
+                    text = shownHost,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             },
             navigationIcon = { BackButton { navigateBack() } },
             actions = {
-                // Reload is useful when a challenge widget did not render.
-                // A normal successful page load will return automatically after
-                // its cookies and native User-Agent are synced to OkHttp.
                 TextButton(
                     onClick = {
-                        if (!rendererDied && !clearancePresent && !browserPageReady) {
+                        if (rendererDied) {
+                            rendererDied = false
+                            progress = 0
+                            holder.recreate()
+                        } else if (!clearancePresent && !browserPageReady) {
                             mainFrameHttpStatusCode = 0
-                            webView.reload()
+                            blockedNavigation = null
+                            loadFailure = null
+                            holder.view?.reload()
                         }
                     },
-                    enabled = !rendererDied && !clearancePresent && !browserPageReady,
+                    enabled = rendererDied || (!clearancePresent && !browserPageReady),
                 ) { Text("Reload page") }
             }
         )
@@ -287,17 +371,21 @@ internal fun ChallengeWebViewScreen(
 
         Text(
             text = when {
-                rendererDied -> "The browser view stopped unexpectedly. Go " +
-                    "back and try again."
-                solved -> "Browser session synced \u2014 returning to Yomu\u2026"
+                rendererDied -> "The browser view stopped unexpectedly. Tap Reload page to try again."
+                solved -> "Browser session synced — returning to Yomu…"
                 clearancePresent -> "Cloudflare clearance received. Returning automatically."
+                blockedNavigation != null -> blockedNavigation.orEmpty()
+                loadFailure != null -> "The page could not be loaded ($loadFailure). Check your connection, then tap Reload page."
                 browserPageReady -> "The series page loaded successfully. Syncing its cookies and browser identity with Yomu..."
+                shownHost != expectedHost.lowercase() &&
+                    !isSameHostOrSubdomain(expectedHost, shownHost) ->
+                    "This page is on $shownHost, not $expectedHost. Its session will not be used."
                 else -> "Waiting for Cloudflare. Complete any check shown in the page. " +
                     "If the site page loads without a check, Yomu will sync that browser session automatically."
             },
             style = MaterialTheme.typography.bodySmall,
             color = when {
-                rendererDied -> MaterialTheme.colorScheme.error
+                rendererDied || blockedNavigation != null || loadFailure != null -> MaterialTheme.colorScheme.error
                 solved || clearancePresent || browserPageReady -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
@@ -306,14 +394,16 @@ internal fun ChallengeWebViewScreen(
                 .padding(horizontal = 16.dp, vertical = 6.dp)
         )
 
-        // Dropped from the tree once the renderer is gone. The view has been
-        // destroyed by then, and handing a destroyed WebView to AndroidView is
-        // the second way this could take the app down.
+        // Dropped from the tree once the renderer is gone; a destroyed WebView
+        // must never be handed to AndroidView. `key` gives a replacement
+        // WebView its own factory call.
         if (!rendererDied) {
-            AndroidView(
-                factory = { webView },
-                modifier = Modifier.fillMaxSize()
-            )
+            key(holder.generation) {
+                AndroidView(
+                    factory = { createWebView().also(holder::attach) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }

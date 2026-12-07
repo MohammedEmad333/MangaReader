@@ -6,6 +6,9 @@ package com.mangareader.app
  * cookie is useful, but is not required when the site serves the page to the
  * WebView's native User-Agent without issuing one.
  */
+/** Status recorded for a main frame that failed below HTTP (DNS, TLS, offline). */
+internal const val MAIN_FRAME_NETWORK_ERROR = -1
+
 internal fun shouldAcceptWebViewPage(
     httpStatusCode: Int,
     challengeDetected: Boolean,
