@@ -6,12 +6,18 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 5
 
-    # These dependencies form a compatibility set with the current Android
-    # toolchain and external source APKs. Keep Dependabot from proposing
-    # upgrades that are known to require a newer AGP/Gradle/Kotlin baseline.
+    # Each freeze below has a recorded reason; remove it when the reason goes.
     ignore:
+      # AGP 9 requires Gradle 9 and changes the Kotlin DSL; an intentional
+      # toolchain upgrade, not a Dependabot bump.
       - dependency-name: "com.android.application"
         versions: [">=9.0.0"]
+      # Kotlin, kotlinx.serialization and OkHttp form one compatibility set
+      # with external extension APKs (see root build.gradle.kts and
+      # app/build.gradle.kts): serialization 1.10 and OkHttp > 5.4 are built
+      # with Kotlin 2.3, whose metadata the 2.2 compiler cannot read. Move them
+      # together, and test against installed Tachiyomi/Mihon/Aniyomi
+      # extensions first (CONTRIBUTING.md).
       - dependency-name: "org.jetbrains.kotlin.android"
         versions: [">=2.3.0"]
       - dependency-name: "org.jetbrains.kotlin.plugin.compose"
@@ -24,15 +30,15 @@ updates:
         versions: [">=1.10.0"]
       - dependency-name: "com.squareup.okhttp3:okhttp-bom"
         versions: [">5.4.0"]
-      - dependency-name: "androidx.compose:compose-bom"
-        versions: [">2024.09.03"]
-      - dependency-name: "me.saket.telephoto:zoomable-image-coil"
-        versions: [">0.14.0"]
       # AVIF coder 3.0.1 requires compileSdk 37+, while this app currently
       # compiles against SDK 36. Re-evaluate during an intentional AGP/SDK
       # upgrade and validate native decoding on a real Android device.
       - dependency-name: "io.github.awxkee:avif-coder"
         versions: [">=3.0.0"]
+      # Compose (BOM) and telephoto are no longer frozen: the earlier freeze
+      # had no recorded reason and predates the AGP 8.13 / compileSdk 36
+      # baseline. They arrive as one grouped PR (below) so the UI stack is
+      # reviewed and device-tested together.
 
     groups:
       kotlin-plugins:
@@ -43,9 +49,19 @@ updates:
       okhttp:
         patterns:
           - "com.squareup.okhttp3*"
+      compose-ui:
+        patterns:
+          - "androidx.compose*"
+          - "me.saket.telephoto*"
+          - "androidx.activity:activity-compose"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
