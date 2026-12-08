@@ -103,6 +103,7 @@ internal object ExtensionIndexParser {
             isAnime = obj.optString("name").startsWith("Aniyomi:") ||
                 pkg.contains("animeextension", ignoreCase = true),
             installedVersion = installedInfo?.versionName,
+            sha256 = ExtensionTrustPolicy.normalizeFingerprint(obj.optString("sha256")),
         )
     }
 
@@ -137,6 +138,9 @@ internal object ExtensionIndexParser {
             isAnime = obj.optString("name").startsWith("Aniyomi:") ||
                 pkg.contains("animeextension", ignoreCase = true),
             installedVersion = installedInfo?.versionName,
+            sha256 = ExtensionTrustPolicy.normalizeFingerprint(
+                obj.optJSONObject("resources")?.optString("sha256"),
+            ),
         )
     }
 
