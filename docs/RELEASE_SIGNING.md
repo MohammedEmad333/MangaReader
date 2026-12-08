@@ -81,6 +81,14 @@ The release keystore is no longer tracked. The repository already ignores `*.key
 
 Removing the file from the current branch does **not** remove it from Git history.
 
+Audit (2026-12-06, every branch and tag): no `*.keystore`, `*.jks` or
+`*.p12` object is reachable in this repository's history, and the only
+password literal ever committed in a build file was the standard Android
+debug-keystore password (`debug.keystore`, removed in #7). The release key's
+password has always come from the environment. If a release keystore was ever
+pushed under another name or in rewritten history, the owner should treat it
+as exposed, because the repository is public and may have been cloned.
+
 A full history purge requires rewriting repository history (for example with `git filter-repo`) and force-pushing rewritten refs. That operation invalidates existing clones and should be scheduled separately after collaborators are informed.
 
-For a private repository, first moving active CI signing to secrets and deleting the key from the live tree is the safer incremental step.
+Rewriting history is not done by automation in this repository; it needs the owner's explicit decision.

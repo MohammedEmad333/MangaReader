@@ -13,7 +13,8 @@ Status: in progress (partial reliability hardening). Baseline: main, November 20
 - PR #465 (merged): atomic readable download-path index, backup-aware recovery, and path validation.
 - PR #466 (merged): source-collision guard for library operations and per-source UI state.
 - PR #467 (merged): source-qualified download Stop controls.
-- Current batch (pending CI): source-safe backup import/removal, category assignments and truthful import summaries.
+- Source-safe backup import/removal, category assignments and truthful import summaries (merged).
+- Security remediation, December 2026 (open PRs): backup encryption, extension trust, cleartext credential guard, WebView navigation policy, least-privilege CI. See [docs/adr](adr/README.md).
 
 ## Still outstanding
 - Full UI-level page-loading error states; process-death download/reading-progress instrumentation; extension and device compatibility checks.
@@ -46,7 +47,8 @@ Acceptance: no cross-series navigation in regression tests; failed pages show ac
 - Stream fallback, subtitle/audio selection persistence, playback recovery, watch progress, and PiP regression checks.
 
 ## Phase 6 — Build and Release (ongoing)
-- Reconcile README Gradle requirement with CI's pinned 8.14.5; consider committing a verified Gradle Wrapper.
+- Gradle Wrapper 8.14.5 with a pinned distribution checksum (PR: ci/security-hardening-preview-build).
+- Switch the published APK from debug to the non-debuggable preview build after device validation ([ADR 0004](adr/0004-preview-and-release-builds.md)).
 - Keep AVIF Coder 3.x isolated until its failing compatibility/build issue is resolved.
 - Add instrumentation smoke coverage for extensions, storage, reader navigation, and Media3 playback.
 - Verify exact PR head SHA checks before merging; squash merge and delete branches after merge.
