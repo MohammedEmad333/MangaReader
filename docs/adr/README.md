@@ -10,11 +10,11 @@ Statuses: **Proposed** (implemented in an open pull request), **Accepted**
 
 | # | Title | Status | Date |
 |---|---|---|---|
-| [0001](0001-backup-encryption.md) | Encrypt backups with AES-256-GCM | Proposed | 2026-12-06 |
-| [0002](0002-extension-trust.md) | Verify extension signers and hashes before loading | Proposed | 2026-12-06 |
-| [0003](0003-github-actions-security.md) | Least-privilege GitHub Actions and verified publishing | Proposed | 2026-12-06 |
-| [0004](0004-preview-and-release-builds.md) | Non-debuggable preview build alongside the published debug APK | Proposed | 2026-12-06 |
-| [0005](0005-network-policy.md) | Keep cleartext for sources, but never send credentials over it | Proposed | 2026-12-06 |
+| [0001](0001-backup-encryption.md) | Encrypt backups with AES-256-GCM | Accepted | 2026-12-06 |
+| [0002](0002-extension-trust.md) | Verify extension signers and hashes before loading | Accepted | 2026-12-06 |
+| [0003](0003-github-actions-security.md) | Least-privilege GitHub Actions and verified publishing | Accepted | 2026-12-06 |
+| [0004](0004-preview-and-release-builds.md) | Non-debuggable preview build alongside the published debug APK | Accepted | 2026-12-06 |
+| [0005](0005-network-policy.md) | Keep cleartext for sources, but never send credentials over it | Accepted | 2026-12-06 |
 
 To add one: copy the section layout of an existing record (Context, Decision,
 Alternatives considered, Consequences, Risks, References), take the next

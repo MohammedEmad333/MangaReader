@@ -101,6 +101,41 @@ internal object ExtensionPackageLoader {
                 metaData.getInt(METADATA_NSFW, 0) == 1
             }
 
+            // Trust gate, before any extension code is loaded into this process.
+            val signers = ExtensionTrust.installedSigners(pm, pkgName)
+            when (
+                val decision = ExtensionTrustPolicy.decideLoad(
+                    signers = signers,
+                    trusted = ExtensionTrust.trustedSigners(context, pkgName),
+                    migrated = ExtensionTrust.isMigrated(context),
+                )
+            ) {
+                ExtensionTrustPolicy.LoadDecision.Trusted -> Unit
+                ExtensionTrustPolicy.LoadDecision.TrustOnMigration -> ExtensionTrust.trust(context, pkgName, signers)
+                ExtensionTrustPolicy.LoadDecision.Unsigned -> return ExtensionLoader.LoadResult(
+                    pkgName, label, emptyList(),
+                    ExtensionUntrustedException(pkgName, emptySet(), "Signature could not be read; not loaded."),
+                    isNsfw,
+                )
+                is ExtensionTrustPolicy.LoadDecision.Untrusted -> return ExtensionLoader.LoadResult(
+                    pkgName, label, emptyList(),
+                    ExtensionUntrustedException(
+                        pkgName, decision.signers,
+                        "Not installed through Yomu and not yet trusted (key ${ExtensionTrustPolicy.short(decision.signers)}).",
+                    ),
+                    isNsfw,
+                )
+                is ExtensionTrustPolicy.LoadDecision.SignerChanged -> return ExtensionLoader.LoadResult(
+                    pkgName, label, emptyList(),
+                    ExtensionUntrustedException(
+                        pkgName, decision.actual,
+                        "Signing key changed from ${ExtensionTrustPolicy.short(decision.expected)} to " +
+                            "${ExtensionTrustPolicy.short(decision.actual)}; not loaded until you trust it.",
+                    ),
+                    isNsfw,
+                )
+            }
+
             val loader = PathClassLoader(appInfo.sourceDir, null, context.classLoader)
             val metadataKey =
                 if (anime) ANIME_METADATA_SOURCE_CLASS else METADATA_SOURCE_CLASS
@@ -135,9 +170,23 @@ internal object ExtensionPackageLoader {
                 "$pkgName -> ${sources.size} ${if (anime) "anime" else "manga"} sources (nsfw=$isNsfw)",
             )
             ExtensionLoader.LoadResult(pkgName, label, sources, isNsfw = isNsfw)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to load $pkgName", t)
-            ExtensionLoader.LoadResult(pkgName, label, emptyList(), t)
+        } catch (e: Exception) {
+            // Reflection failures, extension constructors throwing, bad metadata.
+            Log.e(TAG, "Failed to load $pkgName", e)
+            ExtensionLoader.LoadResult(pkgName, label, emptyList(), e)
+        } catch (e: LinkageError) {
+            // NoClassDefFoundError / NoSuchMethodError / ExceptionInInitializerError:
+            // an extension built against a different API. Isolated to it.
+            Log.e(TAG, "Failed to link $pkgName", e)
+            ExtensionLoader.LoadResult(pkgName, label, emptyList(), e)
+        } catch (e: Error) {
+            // Remaining Errors an extension can throw while constructing
+            // (Kotlin's NotImplementedError from TODO(), AssertionError,
+            // StackOverflowError) stay isolated to that extension. Process-level
+            // failures (OutOfMemoryError, InternalError, ...) are not swallowed.
+            rethrowIfFatal(e)
+            Log.e(TAG, "Failed to load $pkgName", e)
+            ExtensionLoader.LoadResult(pkgName, label, emptyList(), e)
         }
     }
 
@@ -162,3 +211,13 @@ internal object ExtensionPackageLoader {
             .filter { it.isNotEmpty() }
             .map { if (it.startsWith(".")) pkgName + it else it }
 }
+
+/**
+ * Rethrows errors that mean the process itself is in trouble. StackOverflowError
+ * is the one VirtualMachineError that is safely recoverable once the stack has
+ * unwound, and an extension with runaway recursion must not take the app down.
+ */
+internal fun rethrowIfFatal(error: Throwable) {
+    if (error is VirtualMachineError && error !is StackOverflowError) throw error
+}
+

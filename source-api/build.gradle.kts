@@ -37,6 +37,12 @@ android {
         freeCompilerArgs += "-Xcontext-receivers"
     }
 
+    testOptions {
+        // android.jar stubs throw on use; tests here never touch Android APIs
+        // directly, but OkHttp's Android platform probe must not crash them.
+        unitTests.isReturnDefaultValues = true
+    }
+
     sourceSets {
         getByName("main") {
             java.srcDirs("src/main/kotlin", "src/main/java")
@@ -86,5 +92,12 @@ dependencies {
 
     implementation(libs.androidx.preference)
     implementation("com.squareup.logcat:logcat:0.4")
+
+    // JVM unit tests for the network policy code (cookie removal, cleartext
+    // credential guard). Nothing here ships in the APK.
+    testImplementation("junit:junit:4.13.2")
+    // Real HTTP and HTTPS servers for the redirect-downgrade tests.
+    testImplementation("com.squareup.okhttp3:mockwebserver3")
+    testImplementation("com.squareup.okhttp3:okhttp-tls")
     // quickjs dropped along with JavaScriptEngine.kt
 }

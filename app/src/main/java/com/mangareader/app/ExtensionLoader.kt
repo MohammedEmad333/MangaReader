@@ -38,10 +38,22 @@ object ExtensionLoader {
         }
 
         Log.d(TAG, "Cache miss — loading ${candidates.size} extension packages")
+        ExtensionTrust.migrateIfNeeded(appCtx, pm, candidates)
         val fresh = candidates.map { ExtensionPackageLoader.loadOne(appCtx, pm, it) }
         cachedResults = fresh
         cachedFingerprint = fingerprint
         return fresh
+    }
+
+    /** Packages that were found but not loaded because their signer is not trusted. */
+    fun blocked(context: Context): List<LoadResult> =
+        loadAllCached(context).filter { it.error is ExtensionUntrustedException }
+
+    /** Trusts [result]'s current key and forces the next load to pick it up. */
+    fun trustBlocked(context: Context, result: LoadResult) {
+        val error = result.error as? ExtensionUntrustedException ?: return
+        ExtensionTrust.replace(context, result.pkgName, error.signers)
+        invalidate()
     }
 
     @Synchronized
@@ -56,6 +68,7 @@ object ExtensionLoader {
         val pm = appCtx.packageManager
         val candidates = ExtensionPackageLoader.candidatePackages(pm)
         Log.d(TAG, "Found ${candidates.size} extension packages")
+        ExtensionTrust.migrateIfNeeded(appCtx, pm, candidates)
         return candidates.map { ExtensionPackageLoader.loadOne(appCtx, pm, it) }
     }
 
@@ -68,6 +81,7 @@ object ExtensionLoader {
         }.getOrElse {
             return "getInstalledPackages threw: $it"
         }
+        ExtensionTrust.migrateIfNeeded(appCtx, pm, candidates)
         val results = candidates.map { ExtensionPackageLoader.loadOne(appCtx, pm, it) }
 
         return ExtensionDiagnostics.build(

@@ -15,7 +15,12 @@ internal object ExtensionInstaller {
      * Download and validate one APK, but do not launch Android's installer.
      * The batch updater uses this to await the system installer after each APK.
      */
-    suspend fun prepare(context: Context, ext: Extension): Result<Intent> =
+    suspend fun prepare(
+        context: Context,
+        ext: Extension,
+        /** Decisions the user has already confirmed for this install. */
+        approvals: Set<ExtensionTrustPolicy.Approval> = emptySet(),
+    ): Result<Intent> =
         withContext(Dispatchers.IO) {
             var apkFile: File? = null
             try {
@@ -49,8 +54,38 @@ internal object ExtensionInstaller {
                     destination.absolutePath,
                     PackageManager.GET_META_DATA,
                 ) ?: throw IOException("Downloaded file is not a valid Android APK")
-                if (archiveInfo.packageName != ext.pkgName) {
-                    throw IOException("Downloaded APK package does not match the requested extension")
+                ExtensionApkDownloadPolicy.requireMatchingPackage(ext.pkgName, archiveInfo.packageName)
+
+                // Who built it, not just where it came from. HTTPS alone only
+                // proves the bytes came from the server the index named.
+                val pm = context.packageManager
+                val apkSigners = ExtensionTrust.archiveSigners(pm, destination.absolutePath)
+                val installed = ExtensionTrust.installedSigners(pm, ext.pkgName)
+                val known = ExtensionTrust.trustedSigners(context, ext.pkgName) + installed
+                val verdict = ExtensionTrustPolicy.decideInstall(
+                    packageName = ext.pkgName,
+                    apkSha256 = ExtensionTrustPolicy.sha256Hex(destination),
+                    expectedSha256 = ext.sha256,
+                    apkSigners = apkSigners,
+                    repoSigner = ext.repoSigner,
+                    repoSignerChanged = ext.repoSignerChanged,
+                    knownSigners = known,
+                    approvals = approvals,
+                    installedSigners = installed,
+                )
+                when (verdict) {
+                    is ExtensionTrustPolicy.InstallDecision.Refused -> throw IOException(verdict.message)
+                    is ExtensionTrustPolicy.InstallDecision.NeedsApproval ->
+                        throw ExtensionInstallApprovalRequired(verdict.approval, verdict.message)
+                    ExtensionTrustPolicy.InstallDecision.Allowed -> Unit
+                }
+                // The user chose to install this exact key, so it may load.
+                // Android's installer still refuses an update whose key differs
+                // from the installed package.
+                if (ExtensionTrustPolicy.Approval.SIGNER_CHANGED in approvals) {
+                    ExtensionTrust.replace(context, ext.pkgName, apkSigners)
+                } else {
+                    ExtensionTrust.trust(context, ext.pkgName, apkSigners)
                 }
 
                 val apkUri = FileProvider.getUriForFile(
@@ -69,9 +104,18 @@ internal object ExtensionInstaller {
             }
         }
 
-    /** Existing single-extension installation keeps its original UX. */
-    suspend fun install(context: Context, ext: Extension): Boolean {
-        val prepared = prepare(context, ext)
+    /**
+     * Single-extension installation. Throws [ExtensionInstallApprovalRequired]
+     * when the user must confirm something first; the caller asks and retries
+     * with the approval added.
+     */
+    suspend fun install(
+        context: Context,
+        ext: Extension,
+        approvals: Set<ExtensionTrustPolicy.Approval> = emptySet(),
+    ): Boolean {
+        val prepared = prepare(context, ext, approvals)
+        prepared.exceptionOrNull()?.let { if (it is ExtensionInstallApprovalRequired) throw it }
         return try {
             val intent = prepared.getOrThrow()
             withContext(Dispatchers.Main) { context.startActivity(intent) }
@@ -84,7 +128,7 @@ internal object ExtensionInstaller {
                     android.widget.Toast.LENGTH_LONG,
                 ).show()
             }
-            e.printStackTrace()
+            android.util.Log.w("ExtensionInstaller", "Install of ${ext.pkgName} failed", e)
             false
         }
     }

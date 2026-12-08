@@ -7,6 +7,7 @@ internal val backupLocalOnlyPreferenceKeys = setOf(
     "backup_last_at",
     "backup_last_attempt_at",
     "backup_last_attempt_succeeded",
+    "backup_last_failure",
 )
 
 /**

@@ -1,7 +1,7 @@
 # ADR 0001: Encrypt backups with AES-256-GCM
 
 - **Date:** 2026-12-06
-- **Status:** Proposed (PR: feat/backup-encryption)
+- **Status:** Accepted (implemented in #525, merged 2026-12-07 UTC)
 
 ## Context
 

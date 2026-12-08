@@ -1,7 +1,7 @@
 # ADR 0002: Verify extension signers and hashes before loading
 
 - **Date:** 2026-12-06
-- **Status:** Proposed (PR: feat/extension-trust-verification)
+- **Status:** Accepted (implemented in #526, merged 2026-12-08 UTC)
 
 ## Context
 

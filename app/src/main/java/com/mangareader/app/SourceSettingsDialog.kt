@@ -17,6 +17,8 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
     val items = remember(source.id, revision) { SourceSettings.load(context, source) }
     var editing by remember { mutableStateOf<SourcePrefItem?>(null) }
+    // Why the last edit was not saved, if it wasn't. Cleared by the next save.
+    var notice by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -31,6 +33,22 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
             }
         },
         text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (isCleartextSiteUrl(source.siteUrl())) {
+                // Shown where logins are typed. Must stay accurate: the network
+                // layer refuses Authorization headers and drops cookies on
+                // remote HTTP, but cannot see credentials an extension puts in
+                // a form body, query string or custom header.
+                Text(
+                    "This source uses unencrypted HTTP to a remote server. Yomu does not " +
+                        "send login (Authorization) headers or cookies to it, so sign-ins " +
+                        "that depend on them will not work. The extension may still send " +
+                        "what you type here in other ways that anyone on the network path " +
+                        "can read. Do not enter passwords or tokens you use anywhere else.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             if (items.isEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -56,6 +74,9 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    notice?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
 
                     items.forEach { item ->
                         when (item) {
@@ -63,14 +84,14 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
                                 title = item.title,
                                 summary = item.summary,
                                 onClick = {
-                                    SourceSettings.apply(context, source, item, !item.checked)
+                                    notice = SourceSettings.apply(context, source, item, !item.checked).userMessage()
                                     revision++
                                 },
                                 trailing = {
                                     Switch(
                                         checked = item.checked,
                                         onCheckedChange = { checked ->
-                                            SourceSettings.apply(context, source, item, checked)
+                                            notice = SourceSettings.apply(context, source, item, checked).userMessage()
                                             revision++
                                         },
                                     )
@@ -101,6 +122,7 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
                     }
                 }
             }
+            }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
@@ -124,7 +146,7 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
                             label = label,
                             selected = value == target.current,
                             onClick = {
-                                SourceSettings.apply(context, source, target, value)
+                                notice = SourceSettings.apply(context, source, target, value).userMessage()
                                 revision++
                                 editing = null
                             },
@@ -168,7 +190,7 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
                 },
                 confirmButton = {
                     Button(onClick = {
-                        SourceSettings.apply(context, source, target, selected)
+                        notice = SourceSettings.apply(context, source, target, selected).userMessage()
                         revision++
                         editing = null
                     }) { Text("Save") }
@@ -203,7 +225,7 @@ internal fun SourceSettingsDialog(source: Source, onDismiss: () -> Unit) {
                 },
                 confirmButton = {
                     Button(onClick = {
-                        SourceSettings.apply(context, source, target, draft)
+                        notice = SourceSettings.apply(context, source, target, draft).userMessage()
                         revision++
                         editing = null
                     }) { Text("Save") }
@@ -271,3 +293,12 @@ private fun SourceMultiChoiceRow(
         }
     }
 }
+
+/** Shown under the dialog header when an edit was not saved; null when it was. */
+internal fun SourcePrefApplyResult.userMessage(): String? = when (this) {
+    SourcePrefApplyResult.Saved -> null
+    SourcePrefApplyResult.Rejected -> "The source rejected that value. The previous setting was kept."
+    is SourcePrefApplyResult.Failed -> "The source failed to apply that setting. The previous setting was kept."
+    SourcePrefApplyResult.Unsupported -> "This setting can't be changed here."
+}
+

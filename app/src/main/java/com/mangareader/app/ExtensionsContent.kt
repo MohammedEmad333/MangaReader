@@ -37,6 +37,8 @@ internal fun ExtensionsContent(
     diagnosticsRunning: Boolean,
     onDiagnose: () -> Unit,
     onInstall: (Extension) -> Unit,
+    blockedCount: Int,
+    onReviewBlocked: () -> Unit,
     onUninstall: (String) -> Unit,
     bulkProgress: ExtensionBatchProgress?,
     onUpdateAll: (List<Extension>) -> Unit,
@@ -48,6 +50,30 @@ internal fun ExtensionsContent(
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
         ErrorBanner(error)
+
+        if (blockedCount > 0) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.errorContainer,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (blockedCount == 1) "1 installed extension is blocked: its signing key is not trusted."
+                        else "$blockedCount installed extensions are blocked: their signing keys are not trusted.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onReviewBlocked) { Text("Review") }
+                }
+            }
+        }
 
         TextButton(
             onClick = onDiagnose,

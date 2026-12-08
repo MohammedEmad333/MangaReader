@@ -1,7 +1,7 @@
 # ADR 0005: Keep cleartext for sources, but never send credentials over it
 
 - **Date:** 2026-12-06
-- **Status:** Proposed (PR: fix/network-cookie-removal-and-cleartext-guard)
+- **Status:** Accepted (implemented in #522, #524, merged 2026-12-07 UTC)
 
 ## Context
 

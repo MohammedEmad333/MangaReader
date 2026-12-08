@@ -37,6 +37,10 @@ android {
         versionCode = 339
         versionName = "0.339"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // User-visible diagnostics (e.g. the cover-failure overlay that tells
+        // a 403 from a missing cover). Separate from BuildConfig.DEBUG so the
+        // non-debuggable preview build keeps them; off only in release.
+        buildConfigField("boolean", "DIAGNOSTICS", "false")
     }
 
     signingConfigs {
@@ -129,6 +133,7 @@ android {
         // SESSION_HANDOFF_0.149.md.
         // ---------------------------------------------------------------
         getByName("debug") {
+            buildConfigField("boolean", "DIAGNOSTICS", "true")
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -150,6 +155,40 @@ android {
         getByName("release") {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("release")
+        }
+        // The build intended for public distribution: NOT debuggable (no
+        // run-as, no JDWP, no debuggable flag for other apps to probe), same
+        // applicationId and the same stable CI key as the published debug APK,
+        // so it installs as an in-place update over it.
+        //
+        // R8 here runs exactly as it does for the debug build that has been
+        // validated on devices with 20+ extensions: shrinking on, obfuscation
+        // off (proguard-rules.pro), and optimisation off (proguard-preview.pro).
+        // A debuggable build gets optimisation disabled by AGP; a
+        // non-debuggable one would get it for the first time, and that must
+        // be proven against real extensions before it is turned on.
+        // Resource shrinking stays off for the same reason as on debug.
+        //
+        // Without the release keystore (local and PR builds) it is signed
+        // with the ordinary debug key so it can still be built and tested.
+        create("preview") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isJniDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+                "proguard-preview.pro",
+            )
+            buildConfigField("boolean", "DIAGNOSTICS", "true")
+            matchingFallbacks += listOf("release")
+            signingConfig = if (releaseKeystoreFile.isFile && releaseKeystorePassword.isNotBlank()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
         create("deviceTest") {
             initWith(getByName("debug"))

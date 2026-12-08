@@ -7,6 +7,7 @@ import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
+import javax.crypto.SecretKey
 
 /** Never show the contents of source_ stores: they can contain credentials. */
 internal data class BackupVerificationReport(
@@ -17,6 +18,8 @@ internal data class BackupVerificationReport(
     val settingCount: Int,
     val byteCount: Int,
     val fingerprint: String,
+    /** How the file itself was protected. NONE means anyone holding it can read it. */
+    val protection: BackupProtection = BackupProtection.NONE,
 )
 
 internal data class ValidatedYomuBackup(
@@ -48,6 +51,22 @@ internal object BackupVerification {
             result.write(buffer, 0, count)
         }
         return result.toByteArray()
+    }
+
+    /**
+     * Decrypts [raw] if it is an encrypted envelope, then applies [validate].
+     * Nothing is returned for a file whose authentication tag does not verify,
+     * so tampered or wrongly-decrypted data never reaches the parser.
+     */
+    fun open(
+        raw: ByteArray,
+        password: CharArray? = null,
+        deviceKey: () -> SecretKey? = { null },
+    ): ValidatedYomuBackup {
+        require(raw.size <= MAX_BYTES) { "Backup is too large to verify safely (64 MB limit)." }
+        val protection = BackupEnvelope.protectionOf(raw)
+        val validated = validate(BackupEnvelope.open(raw, password, deviceKey))
+        return validated.copy(report = validated.report.copy(protection = protection))
     }
 
     fun validate(bytes: ByteArray): ValidatedYomuBackup {

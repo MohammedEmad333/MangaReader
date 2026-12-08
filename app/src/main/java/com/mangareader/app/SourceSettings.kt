@@ -114,29 +114,39 @@ object SourceSettings {
     }
 
     /**
-     * Writes a new value back.
+     * Writes a new value back, honouring the extension's veto.
      *
-     * The extension's own `OnPreferenceChangeListener` runs first, because some
-     * extensions do their real work there — persisting under a second key,
-     * clearing a cached client. Then the value is written under the Preference's
-     * own key, which covers the majority that rely on normal persistence.
-     * Doing both is harmless when an extension does both.
+     * This mirrors what androidx.preference does when the user edits a
+     * Preference: the `OnPreferenceChangeListener` runs first, and the value is
+     * persisted only if it returns `true`. Extensions use that to reject input
+     * (a malformed URL, an empty token) and to do side work such as clearing a
+     * cached client. Previously the result was ignored and a rejected value was
+     * saved anyway; a throwing listener was swallowed and also saved.
+     *
+     * The write is skipped when the store already holds [newValue] — some
+     * listeners persist the value themselves before returning `true`.
+     *
+     * Never throws: one misbehaving extension must not crash the settings UI.
      */
-    fun apply(context: Context, source: Source, item: SourcePrefItem, newValue: Any) {
-        val configurable = configurableOf(source) ?: return
-        runCatching { item.pref.callChangeListener(newValue) }
-
-        val editor = prefsFor(context, configurable).edit()
-        when (newValue) {
-            is Boolean -> editor.putBoolean(item.key, newValue)
-            is String -> editor.putString(item.key, newValue)
-            is Set<*> -> editor.putStringSet(
-                item.key,
-                newValue.filterIsInstance<String>().toSet()
-            )
-            else -> return
-        }
-        editor.apply()
+    internal fun apply(context: Context, source: Source, item: SourcePrefItem, newValue: Any): SourcePrefApplyResult {
+        val configurable = configurableOf(source) ?: return SourcePrefApplyResult.Unsupported
+        val prefs = prefsFor(context, configurable)
+        return applyPreferenceChange(
+            key = item.key,
+            newValue = newValue,
+            callListener = { item.pref.callChangeListener(newValue) },
+            currentValue = { prefs.all[item.key] },
+            persist = { value ->
+                val editor = prefs.edit()
+                when (value) {
+                    is Boolean -> editor.putBoolean(item.key, value)
+                    is String -> editor.putString(item.key, value)
+                    is Set<*> -> editor.putStringSet(item.key, value.filterIsInstance<String>().toSet())
+                }
+                editor.apply()
+            },
+            log = { message, error -> Log.w("SourceSettings", "${source.name}: $message", error) },
+        )
     }
 
     private fun prefsFor(context: Context, configurable: ConfigurableSource): SharedPreferences =
@@ -198,3 +208,59 @@ object SourceSettings {
         else item.current.orEmpty()
     }
 }
+
+internal sealed interface SourcePrefApplyResult {
+    /** The listener accepted the value and it is now stored. */
+    data object Saved : SourcePrefApplyResult
+    /** The listener returned false; nothing was written. */
+    data object Rejected : SourcePrefApplyResult
+    /** The listener threw; nothing was written. */
+    data class Failed(val error: Throwable) : SourcePrefApplyResult
+    /** Not a configurable source, or a value type preferences cannot hold. */
+    data object Unsupported : SourcePrefApplyResult
+}
+
+/**
+ * Pure decision logic behind [SourceSettings.apply], kept free of Android so it
+ * is covered by JVM tests.
+ */
+internal fun applyPreferenceChange(
+    key: String,
+    newValue: Any,
+    callListener: () -> Boolean,
+    currentValue: () -> Any?,
+    persist: (Any) -> Unit,
+    log: (String, Throwable?) -> Unit = { _, _ -> },
+): SourcePrefApplyResult {
+    val storable = when (newValue) {
+        is Boolean, is String -> newValue
+        is Set<*> -> newValue.filterIsInstance<String>().toSet()
+        else -> return SourcePrefApplyResult.Unsupported
+    }
+    val accepted = try {
+        callListener()
+    } catch (e: VirtualMachineError) {
+        throw e
+    } catch (e: Exception) {
+        log("change listener for '$key' threw; value not saved", e)
+        return SourcePrefApplyResult.Failed(e)
+    } catch (e: LinkageError) {
+        // An extension compiled against a different API can fail to link here.
+        log("change listener for '$key' failed to link; value not saved", e)
+        return SourcePrefApplyResult.Failed(e)
+    }
+    if (!accepted) {
+        log("change listener rejected the new value for '$key'", null)
+        return SourcePrefApplyResult.Rejected
+    }
+    return try {
+        if (currentValue() != storable) persist(storable)
+        SourcePrefApplyResult.Saved
+    } catch (e: VirtualMachineError) {
+        throw e
+    } catch (e: Exception) {
+        log("could not save '$key'", e)
+        SourcePrefApplyResult.Failed(e)
+    }
+}
+

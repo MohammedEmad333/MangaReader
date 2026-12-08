@@ -1,7 +1,7 @@
 # ADR 0004: Non-debuggable preview build alongside the published debug APK
 
 - **Date:** 2026-12-06
-- **Status:** Proposed (PR: ci/security-hardening-preview-build)
+- **Status:** Accepted (implemented in #527, merged 2026-12-06 UTC)
 
 ## Context
 

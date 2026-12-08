@@ -87,6 +87,7 @@ internal fun DataBackupSettingsSection(
     lastBackup: Long,
     lastAttempt: Long,
     lastAttemptSucceeded: Boolean,
+    lastFailure: AutomaticBackupFailure?,
     onRetryAutomaticBackup: () -> Unit,
     onCheckSavedBackups: () -> Unit,
     customDirectorySelected: Boolean,
@@ -123,6 +124,11 @@ internal fun DataBackupSettingsSection(
         }
     }
 
+    PrefNote(
+        "Manual backups are encrypted with a password you choose and can be restored " +
+            "on any device with that password. Yomu cannot recover a forgotten password.",
+    )
+
     SectionHeader("Automatic backup frequency")
     Surface(
         modifier = Modifier
@@ -142,18 +148,21 @@ internal fun DataBackupSettingsSection(
     }
 
     PrefNote(
-        if (frequency != BackupFrequency.OFF && !customDirectorySelected) {
-            "With the default location these land inside app storage, where a " +
-                "file manager can't reach them — fine as a safety net, no use " +
-                "for moving to another phone. Set a folder above for that."
-        } else {
-            "Keeps the five most recent, then deletes the oldest. A backup holds " +
-                "the library, categories, history, read marks, resume positions " +
-                "and every source's settings — not the downloaded pages themselves."
-        },
+        "Automatic backups are encrypted with a key kept on this device by this " +
+            "installation of Yomu. They protect against mistakes and damaged data here, " +
+            "but cannot be restored after reinstalling Yomu or on another phone — use a " +
+            "password-protected manual backup for that. " +
+            if (frequency != BackupFrequency.OFF && !customDirectorySelected) {
+                "With the default location they also stay inside app storage, where a " +
+                    "file manager can't reach them."
+            } else {
+                "Keeps the five most recent, then deletes the oldest. A backup holds " +
+                    "the library, categories, history, read marks, resume positions " +
+                    "and every source's settings — not the downloaded pages themselves."
+            },
     )
 
-    val backupHealth = automaticBackupHealth(lastBackup, lastAttempt, lastAttemptSucceeded)
+    val backupHealth = automaticBackupHealth(lastBackup, lastAttempt, lastAttemptSucceeded, lastFailure)
     if (backupHealth.retryRecommended) {
         DataActionCard(
             title = "Automatic backup needs attention",

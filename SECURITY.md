@@ -41,9 +41,13 @@ maintainers), and the content of the sites sources connect to.
   automatic ones with a key that never leaves this device
   ([ADR 0001](docs/adr/0001-backup-encryption.md)). Older plain backups can
   still be restored and are labelled as unencrypted.
-- **Network:** HTTP sources still work, but credentials are never sent over
-  HTTP to a non-local host ([ADR 0005](docs/adr/0005-network-policy.md)).
-- **Releases** are built and signed only from `main` by CI; the signing
+- **Network:** HTTP sources still work, but `Authorization` headers are refused
+  and cookies withheld for remote HTTP hosts, and the challenge WebView only
+  uses HTTPS for remote sites ([ADR 0005](docs/adr/0005-network-policy.md)).
+  Credentials an extension sends in a form body or custom header cannot be
+  blocked: do not reuse passwords on remote HTTP sources.
+- **Releases** are signed and published only by a manual CI run on `main`
+  with publishing explicitly enabled (never automatically on a push); the signing
   certificate SHA-256 is
   `55c2530072c03e5738d31cb005f60156a9b8170f3457c551abd88c8e0d391701`.
   An APK signed by anything else is not from this project.
