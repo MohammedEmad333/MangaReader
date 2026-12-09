@@ -101,19 +101,27 @@ object DownloadIndex {
     @Volatile
     private var cachedIds: Set<String>? = null
 
+    // Display-only snapshot. Never use this to authorize reading or deletion.
+    @Volatile
+    private var lastVerified: List<DownloadedSeries>? = null
+
+    internal fun lastVerifiedSnapshot(): List<DownloadedSeries>? = lastVerified
+
     fun invalidate() {
         cached = null
         cachedIds = null
     }
 
     /** Quickly display locally verified records without legacy recovery. */
-    fun listIndexed(context: Context): List<DownloadedSeries> {
-        // Always verify against the current storage, not a previous scan.
-        val app = context.applicationContext
-        val valid = verifiedIndexedDownloadRecords(DownloadIndexStorage.readForRecovery(app)) {
-            Downloads.isComplete(app, it)
-        }
-        return groupDownloadedRecords(valid) { Downloads.sizeOf(app, it) }
+    fun listIndexed(context: Context): List<DownloadedSeries> =
+        listIndexed(context, DownloadIndexScan(context.applicationContext))
+
+    internal fun listIndexed(context: Context, scan: DownloadIndexScan): List<DownloadedSeries> {
+        val valid = verifiedIndexedDownloadRecords(
+            DownloadIndexStorage.readForRecovery(context.applicationContext),
+            scan::isComplete,
+        ).distinctBy { it.chapterId }
+        return groupDownloadedRecords(valid, scan::sizeOf)
     }
 
     /**
@@ -131,7 +139,10 @@ object DownloadIndex {
      */
     fun list(context: Context): List<DownloadedSeries> {
         cached?.let { return it }
+        return list(context, DownloadIndexScan(context.applicationContext))
+    }
 
+    internal fun list(context: Context, scan: DownloadIndexScan): List<DownloadedSeries> {
         val appContext = context.applicationContext
 
         // Clear negative completion/size answers that may have been memoised
@@ -140,16 +151,19 @@ object DownloadIndex {
         Downloads.invalidateCompletion()
         DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
 
-        var result = DownloadIndexBuilder.build(appContext)
+        scan.pathsChanged()
+        var result = DownloadIndexBuilder.build(appContext, scan)
 
         if (result.isEmpty() && Downloads.count(appContext) > 0) {
             DownloadIndexBuilder.clearRecovery(appContext)
             Downloads.invalidateCompletion()
             DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
-            result = DownloadIndexBuilder.build(appContext)
+            scan.restart()
+            result = DownloadIndexBuilder.build(appContext, scan)
         }
 
         cached = result
+        lastVerified = result
         cachedIds = result.mapTo(mutableSetOf()) { series -> series.seriesId }
         return result
     }

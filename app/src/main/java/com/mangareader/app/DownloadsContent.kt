@@ -46,6 +46,10 @@ internal fun DownloadsHeader(
     onCheckOffline: () -> Unit,
     checkingOffline: Boolean,
     partial: Boolean = false,
+    previousSnapshot: Boolean = false,
+    onAuditStorage: () -> Unit = {},
+    auditingStorage: Boolean = false,
+    auditEnabled: Boolean = true,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -64,7 +68,11 @@ internal fun DownloadsHeader(
                     Text("Downloads", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         if (seriesCount > 0) {
-                            val label = if (partial) "verified downloads" else "downloads"
+                            val label = when {
+                                previousSnapshot -> "previously verified"
+                                partial -> "verified downloads"
+                                else -> "downloads"
+                            }
                             "$seriesCount series · $downloadCount $label · ${formatBytes(totalSize)}"
                         } else {
                             "Your offline manga and anime"
@@ -89,6 +97,12 @@ internal fun DownloadsHeader(
                 enabled = !checkingOffline,
             ) {
                 Text(if (checkingOffline) "Checking offline chapters…" else "Check offline chapters")
+            }
+            TextButton(
+                onClick = onAuditStorage,
+                enabled = auditEnabled && !auditingStorage && !checkingOffline,
+            ) {
+                Text(if (auditingStorage) "Auditing storage…" else "Storage audit")
             }
         }
     }
@@ -197,6 +211,8 @@ internal fun DownloadsSeriesRow(
     unread: Int?,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
+    enabled: Boolean = true,
+    deleteEnabled: Boolean = enabled,
 ) {
     Surface(
         modifier = Modifier
@@ -246,7 +262,7 @@ internal fun DownloadsSeriesRow(
                 }
             },
             trailingContent = {
-                IconButton(onClick = onDelete) {
+                IconButton(onClick = onDelete, enabled = deleteEnabled) {
                     Icon(
                         Icons.Default.Delete,
                         contentDescription = "Delete downloads",
@@ -255,7 +271,7 @@ internal fun DownloadsSeriesRow(
                 }
             },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.clickable(onClick = onOpen),
+            modifier = Modifier.clickable(enabled = enabled, onClick = onOpen),
         )
     }
 }

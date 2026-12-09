@@ -1,0 +1,48 @@
+package com.mangareader.app
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DownloadIndexScanTest {
+    @Test fun reusesVerificationWithinRefreshButNotAcrossRefreshes() {
+        val base = Files.createTempDirectory("index-scan").toFile()
+        try {
+            val first = File(base, "first").apply { mkdirs() }
+            val second = File(base, "second").apply { mkdirs() }
+            var directory = first
+            var calls = 0
+            fun scan() = DownloadIndexScan(
+                directoryFor = { directory },
+                verifyDirectory = { calls++; it == first },
+                measureDirectory = { 10 },
+            )
+            val one = scan()
+            assertTrue(one.isComplete("id"))
+            assertTrue(one.isComplete("id"))
+            assertEquals(1, calls)
+            one.pathsChanged()
+            assertTrue(one.isComplete("id"))
+            assertEquals(1, calls)
+            directory = second
+            one.pathsChanged()
+            assertFalse(one.isComplete("id"))
+            assertEquals(2, calls)
+            assertFalse(scan().isComplete("id"))
+            assertEquals(3, calls)
+        } finally {
+            base.deleteRecursively()
+        }
+    }
+
+    @Test fun exactCacheRecoveryRejectsConflictingSourceAndSeriesOwners() {
+        val record = DownloadIndexRecord("id", "Chapter", "source", "series", "Title", "")
+        val other = record.copy(sourceId = "other")
+        val distinct = record.copy(chapterId = "unique")
+        assertEquals(listOf(distinct), uniqueCachedDownloadOwners(listOf(record, other, distinct)))
+        assertEquals(listOf(record), uniqueCachedDownloadOwners(listOf(record, record)))
+    }
+}

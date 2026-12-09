@@ -5,9 +5,9 @@ import java.io.IOException
 
 internal object DownloadIndexBuilder {
     // Reopen the old one-shot gate once for the multi-root recovery policy.
-    private const val RECOVERY_DONE = "download_index_recovered_v2"
+    private const val RECOVERY_DONE = "download_index_recovered_v3"
 
-    fun build(context: Context): List<DownloadedSeries> {
+    fun build(context: Context, scan: DownloadIndexScan): List<DownloadedSeries> {
         val stored = DownloadIndexStorage.readForRecovery(context)
         val selectedUnavailable = StorageLocation.chosen(context) != null &&
             !StorageLocation.active(context)
@@ -26,14 +26,15 @@ internal object DownloadIndexBuilder {
             Downloads.downloadsRoot(context),
         )
         Downloads.invalidateCompletion()
+        scan.pathsChanged()
 
-        val live = verifiedIndexedDownloadRecords(stored) {
-            Downloads.isComplete(context, it)
-        }
+        val live = verifiedIndexedDownloadRecords(stored, scan::isComplete)
+            .distinctBy { it.chapterId }
         val known = live.map { it.chapterId }.toMutableSet()
         val storedById = stored.associateBy { it.chapterId }
 
         val recovered = mutableListOf<DownloadIndexRecord>()
+        val unresolvedComplete = mutableSetOf<String>()
 
         // First recover directly from download_paths.json. This path does not
         // require the series to still be in the library and covers downloads
@@ -41,9 +42,12 @@ internal object DownloadIndexBuilder {
         // was populated reliably.
         DownloadPaths.knownChapterIds(context).forEach { chapterId ->
             if (chapterId in known) return@forEach
-            if (!Downloads.isComplete(context, chapterId)) return@forEach
+            if (!scan.isComplete(chapterId)) return@forEach
             val identity = DownloadPaths.recoverIdentity(context, chapterId)
-                ?: return@forEach
+            if (identity == null) {
+                unresolvedComplete += chapterId
+                return@forEach
+            }
             known.add(chapterId)
             recovered += storedById[chapterId]?.takeIf {
                 it.sourceId.isNotBlank() && it.seriesId.isNotBlank()
@@ -57,19 +61,30 @@ internal object DownloadIndexBuilder {
             )
         }
 
-        val scanned = needsRecovery(context, known)
+        // A lost source/series map can leave a valid chapter marker without an
+        // owner. Consult exact cached chapter IDs even if legacy recovery was
+        // stamped earlier. For old hash folders, filter by actual directory
+        // names before resolving or opening files for thousands of library entries.
+        val legacyHashes = if (prefs(context).getBoolean(RECOVERY_DONE, false)) {
+            emptySet()
+        } else {
+            existingLegacyDownloadHashes(
+                StorageLocation.legacyReadRoots(context) + StorageLocation.downloadReadRoots(context),
+            )
+        }
+        val scanned = unresolvedComplete.isNotEmpty() || legacyHashes.isNotEmpty()
 
         if (scanned) {
+            val candidates = mutableListOf<DownloadIndexRecord>()
             for (entry in Library.list(context)) {
                 for (chapter in ChapterCache.load(context, entry.sourceId, entry.seriesId)) {
-                    if (chapter.id in known) continue
-                    if (!Downloads.isComplete(context, chapter.id)) continue
-
-                    known.add(chapter.id)
-                    recovered += storedById[chapter.id]?.takeIf {
-                        it.sourceId.isNotBlank() && it.seriesId.isNotBlank()
-                    } ?: DownloadIndexRecord(
-                        chapterId = chapter.id,
+                    if (chapter.id.isBlank()) continue
+                    val id = DownloadAliases.resolve(context, chapter.id)
+                    if (id in known) continue
+                    if (id !in unresolvedComplete &&
+                        (legacyHashes.isEmpty() || offlineKey(id) !in legacyHashes)) continue
+                    candidates += DownloadIndexRecord(
+                        chapterId = id,
                         chapterName = chapter.name,
                         sourceId = entry.sourceId,
                         seriesId = entry.seriesId,
@@ -77,6 +92,13 @@ internal object DownloadIndexBuilder {
                         cover = entry.cover,
                     )
                 }
+            }
+            for (candidate in uniqueCachedDownloadOwners(candidates)) {
+                val id = candidate.chapterId
+                if (!scan.isComplete(id) || !known.add(id)) continue
+                recovered += storedById[id]?.takeIf {
+                    it.sourceId.isNotBlank() && it.seriesId.isNotBlank()
+                } ?: candidate
             }
         }
 
@@ -115,21 +137,24 @@ internal object DownloadIndexBuilder {
         }
     }
 
-    private fun needsRecovery(
-        context: Context,
-        known: Set<String>,
-    ): Boolean {
-        // New evidence on disk always wins over an old "recovery done" stamp.
-        // A previous build may have stamped recovery before path metadata or a
-        // chapter cache was available.
-        // Incomplete queued chapters do not justify a full-library scan.
-        if (DownloadPaths.knownChapterIds(context).any { chapterId ->
-                chapterId !in known && Downloads.isComplete(context, chapterId)
-            }) return true
-        if (prefs(context).getBoolean(RECOVERY_DONE, false)) return false
-
-        return StorageLocation.legacyReadRoots(context).any { root ->
-            root.listFiles()?.any { it.isDirectory } == true
-        }
-    }
 }
+
+/** A hash is only a lookup hint; the resolved folder still needs full verification. */
+internal fun existingLegacyDownloadHashes(roots: List<java.io.File>): Set<String> =
+    roots.distinctBy { it.absolutePath }.flatMap { root ->
+        root.listFiles().orEmpty().filter { directory ->
+            directory.isDirectory && directory.name.matches(Regex("[0-9a-f]{32}")) &&
+                java.io.File(directory, ".complete").isFile
+        }.map { it.name }
+    }.toSet()
+
+/** An exact ID found in two different source/series scopes is ambiguous. */
+internal fun uniqueCachedDownloadOwners(
+    records: List<DownloadIndexRecord>,
+): List<DownloadIndexRecord> = records
+    .filter { it.chapterId.isNotBlank() && it.sourceId.isNotBlank() && it.seriesId.isNotBlank() }
+    .groupBy { it.chapterId }
+    .values
+    .mapNotNull { matches ->
+        matches.distinctBy { it.sourceId to it.seriesId }.singleOrNull()
+    }

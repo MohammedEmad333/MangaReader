@@ -39,3 +39,21 @@ hash directories now skips occupied destinations and never migrates
 already-filed readable-tree chapters solely because the active root changed.
 Cross-volume reorganisation verifies a staged copy before removing its source.
 Verify on a real device with external storage becoming unavailable and returning.
+
+## Physical storage inventory and performance
+
+From Downloads, select **Storage audit** after the current scan completes.
+Compare observed total bytes with indexed-and-complete bytes. The report
+lists all observed candidate folders and other files by category, path,
+file count, size and reason. Unreadable or absent roots and skipped paths
+mean that totals can be partial. It is a local snapshot, not a deletion
+or download plan. **Rescan identities** reopens metadata recovery without
+queueing network downloads. Exact cached chapter IDs are considered when
+the chapter marker is known but ownership is missing; conflicting cached
+owners are not guessed. Legacy hash lookups are restricted to observed names.
+
+Normal refreshes reuse verification within a single scan and can show the
+previous verified list in-process while rechecking it (stale entries are
+not actionable). Explicit integrity verification remains independent. See
+[ADR 0007](adr/0007-download-storage-inventory.md). Test with a large real
+library, permission changes, duplicate folders, and missing identities.
