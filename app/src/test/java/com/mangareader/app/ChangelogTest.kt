@@ -57,6 +57,14 @@ class ChangelogTest {
     }
 
     @Test
+    fun since_includesVersion340SecurityRelease() {
+        assertEquals(listOf(340), Changelog.since(installed = 339, current = 340).map { it.code })
+        val body = Changelog.notes.single { it.code == 340 }.body
+        assertTrue(body.contains("Backups are now encrypted"))
+        assertTrue(body.contains("Trust this key"))
+    }
+
+    @Test
     fun since_returnsNothingWhenAlreadyCurrent() {
         assertTrue(Changelog.since(installed = 206, current = 206).isEmpty())
     }

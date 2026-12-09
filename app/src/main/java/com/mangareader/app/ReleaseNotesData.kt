@@ -7,6 +7,7 @@ package com.mangareader.app
  * one monolithic Kotlin source file. Filtering/query behavior belongs in Changelog.
  */
 internal val releaseNotes: List<ReleaseNote> =
+    releaseNotes340To340 +
     releaseNotes339To339 +
     releaseNotes338To338 +
     releaseNotes337To337 +
