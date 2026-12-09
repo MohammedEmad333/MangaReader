@@ -34,5 +34,8 @@ See [ADR 0006](adr/0006-retain-download-index-on-partial-scans.md).
 Retry reopens legacy recovery; returning to the activity also rechecks
 storage access. This does not scan arbitrary old locations, infer unknown
 identities from unmarked alternate-root folder names, or change
-bulk-delete/migration policy. Verify on a real
-device with external storage becoming unavailable and returning.
+bulk-delete or configured-location migration policy. Reorganising old
+hash directories now skips occupied destinations and never migrates
+already-filed readable-tree chapters solely because the active root changed.
+Cross-volume reorganisation verifies a staged copy before removing its source.
+Verify on a real device with external storage becoming unavailable and returning.

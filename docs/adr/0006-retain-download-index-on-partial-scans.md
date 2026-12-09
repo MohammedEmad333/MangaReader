@@ -1,7 +1,7 @@
 # ADR 0006: Retain download identity during partial storage scans
 
 - **Date:** 2026-12-09
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -48,9 +48,13 @@ Existing JSON formats and application identity remain unchanged. Metadata may
 remain for files deleted outside the application; these records are not shown as
 verified offline. Full scans still do disk I/O and may take time. This change
 does not introduce a history of previously selected folders, automatic
-name-based recovery of unmarked alternate-tree folders, or new bulk-delete/move
-semantics. Those
-require separate validation before changing destructive storage operations.
+name-based recovery of unmarked alternate-tree folders, or new bulk-delete
+semantics. Reorganisation is restricted to legacy hash directories and
+refuses to replace any occupied destination; cross-volume copies are verified
+before the source is removed. Changing the configured location through
+the separate storage mover and deleting all known copies require independent
+validation. Retained records for intentionally removed chapters may still
+need cleanup; the unverified count does not imply a chapter still exists.
 Real-device verification of permission revocation and restoration is required.
 
 ## References

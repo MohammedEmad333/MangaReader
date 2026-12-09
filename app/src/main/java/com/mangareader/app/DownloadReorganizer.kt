@@ -2,12 +2,14 @@ package com.mangareader.app
 
 import android.content.Context
 import java.io.File
+import java.util.UUID
 
 /** What a reorganise run did, for the message afterwards. */
 internal data class ReorganiseReport(
     val moved: Int,
     val alreadyFiled: Int,
-    val unidentified: Int
+    val unidentified: Int,
+    val skipped: Int = 0,
 )
 
 /**
@@ -40,6 +42,9 @@ internal fun reorganiseDownloads(context: Context): Result<ReorganiseReport> = r
     val root = Downloads.downloadsRoot(context)
     var moved = 0
     var alreadyFiled = 0
+    var skipped = 0
+    val legacyRoots = StorageLocation.legacyReadRoots(context)
+        .mapTo(mutableSetOf()) { it.canonicalFile }
 
     DownloadIndex.list(context).forEach { series ->
         series.chapters.forEach { chapter ->
@@ -48,6 +53,13 @@ internal fun reorganiseDownloads(context: Context): Result<ReorganiseReport> = r
             // the pages are actually in.
             val from = Downloads.dirFor(context, chapter.chapterId)
             if (!from.isDirectory) return@forEach
+            // Reorganisation migrates legacy hash directories only. Modern
+            // chapters in a selected or fallback root are already filed and
+            // must not be moved merely because another root became active.
+            if (from.canonicalFile.parentFile !in legacyRoots) {
+                alreadyFiled++
+                return@forEach
+            }
 
             val item = DownloadItem(
                 sourceId = series.sourceId,
@@ -66,25 +78,18 @@ internal fun reorganiseDownloads(context: Context): Result<ReorganiseReport> = r
                 return@forEach
             }
 
-            to.parentFile?.mkdirs()
-            val ok = if (from.renameTo(to)) true else runCatching {
-                // Across mount points rename fails by returning false rather
-                // than throwing, so the copy is the real path on an SD card.
-                if (to.exists()) to.deleteRecursively()
-                from.copyRecursively(to, overwrite = true)
-                from.deleteRecursively()
-                true
-            }.getOrDefault(false)
+            val ok = moveLegacyChapterWithoutReplacing(from, to, root.parentFile ?: root)
 
             if (ok) {
                 // The marker the old layout never had. Writing it here is what
                 // makes these chapters recoverable by a scan from now on.
                 runCatching { File(to, DownloadPaths.ID_MARKER).writeText(chapter.chapterId) }
                 moved++
+            } else {
+                // An occupied destination or failed copy is not permission to
+                // overwrite a saved chapter. Leave the old folder recoverable.
+                skipped++
             }
-            // A failed move leaves the index pointing at a folder that isn't
-            // there, which dirFor resolves by falling back to the one that is.
-            // Wrong-but-harmless, and fixed by running this again.
         }
     }
 
@@ -96,5 +101,40 @@ internal fun reorganiseDownloads(context: Context): Result<ReorganiseReport> = r
     // folder when everything moved and leaves it alone when something didn't.
     legacy.forEach { runCatching { it.delete() } }
 
-    ReorganiseReport(moved, alreadyFiled, unidentified)
+    Downloads.invalidateCompletion()
+    ReorganiseReport(moved, alreadyFiled, unidentified, skipped)
 }
+
+/**
+ * Never replace a destination, even when it carries the same chapter marker.
+ * On cross-volume moves, stage outside the scanned downloads tree and verify
+ * the complete copy before publishing it or removing the original.
+ */
+internal fun moveLegacyChapterWithoutReplacing(from: File, to: File, stagingBase: File): Boolean =
+    runCatching {
+        if (from.canonicalFile == to.canonicalFile) return@runCatching false
+        if (!inspectOfflineChapter(from).isComplete || to.exists()) return@runCatching false
+        val parent = to.parentFile ?: return@runCatching false
+        if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) return@runCatching false
+        if (to.exists()) return@runCatching false
+        if (from.renameTo(to)) return@runCatching true
+
+        val staging = File(stagingBase, ".yomu-reorganise-" + UUID.randomUUID().toString())
+        if (!staging.mkdir()) return@runCatching false
+        try {
+            val copy = File(staging, "chapter")
+            if (!from.copyRecursively(copy, overwrite = false)) return@runCatching false
+            val original = inspectOfflineChapter(from)
+            val copied = inspectOfflineChapter(copy)
+            if (!original.isComplete || !copied.isComplete ||
+                original.expectedPages != copied.expectedPages) return@runCatching false
+            if (to.exists() || !copy.renameTo(to)) return@runCatching false
+            // The destination is now complete. A failed source cleanup may
+            // leave a duplicate but must never destroy the verified copy.
+            from.deleteRecursively()
+            true
+        } finally {
+            staging.deleteRecursively()
+        }
+    }.getOrDefault(false)
+

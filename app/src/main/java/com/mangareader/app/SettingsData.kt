@@ -391,6 +391,9 @@ internal fun DataSettings() {
                 message = result.fold(
                     { report ->
                         when {
+                            report.skipped > 0 ->
+                                "Filed ${report.moved} chapters · ${report.skipped} moves " +
+                                    "skipped to protect saved files · ${report.unidentified} legacy folders remain"
                             report.moved == 0 && report.unidentified == 0 ->
                                 "Everything was already filed"
                             report.unidentified == 0 ->

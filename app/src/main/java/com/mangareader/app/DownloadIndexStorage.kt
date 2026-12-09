@@ -70,28 +70,28 @@ internal object DownloadIndexStorage {
     }
 
     private fun writeRecords(context: Context, records: List<DownloadIndexRecord>) {
-            val arr = JSONArray()
-            records.forEach { record ->
-                arr.put(
-                    JSONObject().apply {
-                        put("chapterId", record.chapterId)
-                        put("chapterName", record.chapterName)
-                        put("sourceId", record.sourceId)
-                        put("seriesId", record.seriesId)
-                        put("title", record.title)
-                        put("cover", record.cover)
-                    },
-                )
-            }
-            val atomic = AtomicFile(file(context))
-            val output = atomic.startWrite()
-            try {
-                output.write(arr.toString().toByteArray(Charsets.UTF_8))
-                atomic.finishWrite(output)
-            } catch (error: Exception) {
-                atomic.failWrite(output)
-                throw error
-            }
+        val arr = JSONArray()
+        records.forEach { record ->
+            arr.put(
+                JSONObject().apply {
+                    put("chapterId", record.chapterId)
+                    put("chapterName", record.chapterName)
+                    put("sourceId", record.sourceId)
+                    put("seriesId", record.seriesId)
+                    put("title", record.title)
+                    put("cover", record.cover)
+                },
+            )
+        }
+        val atomic = AtomicFile(file(context))
+        val output = atomic.startWrite()
+        try {
+            output.write(arr.toString().toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(output)
+        } catch (error: Exception) {
+            atomic.failWrite(output)
+            throw error
+        }
     }
 }
 
