@@ -34,10 +34,18 @@ object Downloads {
         val storedId = DownloadAliases.resolve(context, chapterId)
         val assigned = DownloadPaths.pathFor(context, storedId)
         if (assigned != null) {
-            val dir = File(downloadsRoot(context), assigned)
-            if (dir.exists()) return dir
+            val active = downloadsRoot(context)
+            val mapped = File(active, assigned)
+            findMappedDownloadDirectory(
+                active, StorageLocation.downloadReadRoots(context), assigned,
+                setOf(storedId, chapterId),
+            )?.let { return it }
             legacyDir(context, storedId)?.let { return it }
-            return dir
+            // Never open or overwrite an occupied directory whose marker names
+            // another chapter. The existing hash fallback remains isolated.
+            val hashed = File(active, hashOf(storedId))
+            if (hashed.isDirectory || mapped.exists()) return hashed
+            return mapped
         }
         return legacyDir(context, storedId)
             ?: File(downloadsRoot(context), hashOf(storedId))
@@ -45,7 +53,7 @@ object Downloads {
 
     private fun legacyDir(context: Context, chapterId: String): File? {
         val name = hashOf(chapterId)
-        StorageLocation.legacyRoots(context).forEach { root ->
+        StorageLocation.legacyReadRoots(context).forEach { root ->
             val dir = File(root, name)
             if (dir.exists()) return dir
         }
@@ -156,10 +164,11 @@ object Downloads {
 
     private fun pruneEmptyParents(context: Context, from: File) {
         runCatching {
-            val stop = downloadsRoot(context).absolutePath
+            val stops = (StorageLocation.downloadReadRoots(context) +
+                StorageLocation.legacyReadRoots(context)).mapTo(mutableSetOf()) { it.absolutePath }
             var parent = from.parentFile
             var levels = 0
-            while (parent != null && levels < 2 && parent.absolutePath != stop) {
+            while (parent != null && levels < 2 && parent.absolutePath !in stops) {
                 if (parent.listFiles()?.isEmpty() != true) return
                 parent.delete()
                 parent = parent.parentFile
@@ -223,6 +232,38 @@ internal fun isStoredChapterPage(file: File): Boolean {
     if (numeric.length !in 1..8 || numeric.any { !it.isDigit() }) return false
     return extension.isEmpty() || extension.lowercase() in
         setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "heif", "heic", "bmp")
+}
+
+/**
+ * A relative path alone is insufficient evidence in a second storage root.
+ * Accept alternate folders only when their chapter marker matches the stored
+ * identity. Unmarked active folders retain legacy compatibility. Never combine
+ * pages from different copies; if both exist prefer a complete copy.
+ */
+internal fun findMappedDownloadDirectory(
+    activeRoot: File,
+    readRoots: List<File>,
+    path: String,
+    acceptedIds: Set<String>,
+): File? {
+    if (!isSafeStoredChapterPath(path) || acceptedIds.isEmpty()) return null
+    val candidates = (listOf(activeRoot) + readRoots)
+        .distinctBy { it.absolutePath }
+        .mapNotNull { root ->
+            val directory = File(root, path)
+            if (!directory.isDirectory) return@mapNotNull null
+            val marker = File(directory, DownloadPaths.ID_MARKER)
+            val owns = if (!marker.exists()) {
+                root.absolutePath == activeRoot.absolutePath
+            } else {
+                marker.isFile && runCatching { marker.readText().trim() in acceptedIds }
+                    .getOrDefault(false)
+            }
+            directory.takeIf { owns }
+        }
+    if (candidates.size <= 1) return candidates.firstOrNull()
+    return candidates.firstOrNull { inspectOfflineChapter(it).isComplete }
+        ?: candidates.first()
 }
 
 /** Read-only verification of downloaded chapter files; never removes user data. */

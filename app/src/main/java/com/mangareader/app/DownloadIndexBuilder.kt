@@ -1,12 +1,18 @@
 package com.mangareader.app
 
 import android.content.Context
+import java.io.IOException
 
 internal object DownloadIndexBuilder {
-    private const val RECOVERY_DONE = "download_index_recovered"
+    // Reopen the old one-shot gate once for the multi-root recovery policy.
+    private const val RECOVERY_DONE = "download_index_recovered_v2"
 
     fun build(context: Context): List<DownloadedSeries> {
-        val stored = DownloadIndexStorage.read(context)
+        val stored = DownloadIndexStorage.readForRecovery(context)
+        val selectedUnavailable = StorageLocation.chosen(context) != null &&
+            !StorageLocation.active(context)
+        // An incomplete fallback scan must not consume the recovery stamp.
+        if (selectedUnavailable) clearRecovery(context)
 
         // Repair readable folders before filtering stored records by isComplete:
         // without their path mapping the old records would be discarded first.
@@ -25,6 +31,7 @@ internal object DownloadIndexBuilder {
             Downloads.isComplete(context, it)
         }
         val known = live.map { it.chapterId }.toMutableSet()
+        val storedById = stored.associateBy { it.chapterId }
 
         val recovered = mutableListOf<DownloadIndexRecord>()
 
@@ -38,7 +45,9 @@ internal object DownloadIndexBuilder {
             val identity = DownloadPaths.recoverIdentity(context, chapterId)
                 ?: return@forEach
             known.add(chapterId)
-            recovered += DownloadIndexRecord(
+            recovered += storedById[chapterId]?.takeIf {
+                it.sourceId.isNotBlank() && it.seriesId.isNotBlank()
+            } ?: DownloadIndexRecord(
                 chapterId = identity.chapterId,
                 chapterName = identity.chapterName,
                 sourceId = identity.sourceId,
@@ -57,7 +66,9 @@ internal object DownloadIndexBuilder {
                     if (!Downloads.isComplete(context, chapter.id)) continue
 
                     known.add(chapter.id)
-                    recovered += DownloadIndexRecord(
+                    recovered += storedById[chapter.id]?.takeIf {
+                        it.sourceId.isNotBlank() && it.seriesId.isNotBlank()
+                    } ?: DownloadIndexRecord(
                         chapterId = chapter.id,
                         chapterName = chapter.name,
                         sourceId = entry.sourceId,
@@ -69,7 +80,19 @@ internal object DownloadIndexBuilder {
             }
         }
 
-        if (scanned) {
+        // Persist recovered records so the expensive repair is one-time and
+        // later launches do not depend on the library/cache still being present.
+        if (recovered.isNotEmpty()) {
+            // Merge with the latest persisted records, not the visible subset
+            // captured before a potentially slow scan. Keep temporarily
+            // unavailable chapters and concurrent queue completions.
+            val persisted = DownloadIndexStorage.update(context) { current ->
+                mergeRecoveredDownloadRecords(current, recovered)
+            }
+            if (!persisted) throw IOException("Could not safely update the download index")
+        }
+
+        if (scanned && !selectedUnavailable) {
             runCatching {
                 prefs(context)
                     .edit()
@@ -78,13 +101,7 @@ internal object DownloadIndexBuilder {
             }
         }
 
-        // Persist recovered records so the expensive repair is one-time and
-        // later launches do not depend on the library/cache still being present.
-        if (recovered.isNotEmpty()) {
-            DownloadIndexStorage.write(context, live + recovered)
-        }
-
-        return groupDownloadedRecords(live + recovered) { chapterId ->
+        return groupDownloadedRecords((live + recovered).distinctBy { it.chapterId }) { chapterId ->
             Downloads.sizeOf(context, chapterId)
         }
     }
@@ -111,7 +128,7 @@ internal object DownloadIndexBuilder {
             }) return true
         if (prefs(context).getBoolean(RECOVERY_DONE, false)) return false
 
-        return StorageLocation.legacyRoots(context).any { root ->
+        return StorageLocation.legacyReadRoots(context).any { root ->
             root.listFiles()?.any { it.isDirectory } == true
         }
     }

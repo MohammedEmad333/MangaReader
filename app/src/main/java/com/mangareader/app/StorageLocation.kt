@@ -91,6 +91,7 @@ internal object StorageLocation {
      * in internal storage is a full library and a wrong-looking path on one
      * settings row.
      */
+    @Synchronized
     fun base(context: Context): File {
         val want = prefs(context).getString(KEY, null)
         val hit = cachedBase
@@ -130,16 +131,19 @@ internal object StorageLocation {
         return base(context).absolutePath == appFolderIn(want).absolutePath
     }
 
+    @Synchronized
     fun set(context: Context, dir: File) {
         prefs(context).edit().putString(KEY, dir.absolutePath).apply()
         invalidate()
     }
 
+    @Synchronized
     fun clear(context: Context) {
         prefs(context).edit().remove(KEY).apply()
         invalidate()
     }
 
+    @Synchronized
     fun invalidate() {
         cachedBase = null
         cachedKey = null
@@ -190,13 +194,17 @@ internal object StorageLocation {
      * opinion, not scoped storage's. The only honest test is a real file.
      */
     fun ensureWritable(dir: File): Boolean = runCatching {
-        if (!dir.exists() && !dir.mkdirs()) return false
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return false
         if (!dir.isDirectory) return false
-        val probe = File(dir, ".yomu_write_test")
-        probe.writeText("ok")
-        val ok = probe.exists()
-        probe.delete()
-        ok
+        // Each caller owns its own probe. Two simultaneous resolutions must
+        // never overwrite or delete each other's proof of write access.
+        val probe = File.createTempFile(".yomu_write_test_", ".tmp", dir)
+        try {
+            probe.writeText("ok")
+            probe.isFile && probe.length() == 2L
+        } finally {
+            probe.delete()
+        }
     }.getOrDefault(false)
 
     /**
@@ -238,6 +246,26 @@ internal object StorageLocation {
         out += File(context.applicationContext.filesDir, CHAPTERS)
         return out.distinctBy { it.absolutePath }
     }
+
+    /**
+     * Known readable-tree candidates, not necessarily writable or mounted.
+     * Keep the selected folder in the read search even when the write probe
+     * falls back to app storage. Also find chapters saved during that fallback.
+     */
+    fun downloadReadRoots(context: Context): List<File> {
+        val bases = buildList {
+            add(base(context))
+            chosen(context)?.let { add(appFolderIn(it)) }
+            add(context.applicationContext.filesDir)
+        }
+        return bases.map { File(it, DOWNLOADS) }.distinctBy { it.absolutePath }
+    }
+
+    /** Legacy read candidates also include the selected Yomu subfolder. */
+    fun legacyReadRoots(context: Context): List<File> =
+        (legacyRoots(context) + listOfNotNull(chosen(context)?.let {
+            File(appFolderIn(it), CHAPTERS)
+        })).distinctBy { it.absolutePath }
 
     /** For the settings row: `/storage/emulated/0/Manga` reads better than the raw path. */
     fun label(context: Context): String {

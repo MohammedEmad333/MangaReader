@@ -45,6 +45,7 @@ internal fun DownloadsHeader(
     onOpenQueue: () -> Unit,
     onCheckOffline: () -> Unit,
     checkingOffline: Boolean,
+    partial: Boolean = false,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -63,7 +64,8 @@ internal fun DownloadsHeader(
                     Text("Downloads", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         if (seriesCount > 0) {
-                            "$seriesCount series · $downloadCount downloads · ${formatBytes(totalSize)}"
+                            val label = if (partial) "verified downloads" else "downloads"
+                            "$seriesCount series · $downloadCount $label · ${formatBytes(totalSize)}"
                         } else {
                             "Your offline manga and anime"
                         },

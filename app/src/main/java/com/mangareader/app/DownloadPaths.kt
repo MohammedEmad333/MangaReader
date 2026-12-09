@@ -215,38 +215,22 @@ internal object DownloadPaths {
     /**
      * Rebuilds the chapter map by walking the tree and reading [ID_MARKER].
      *
-     * The source and series maps are rebuilt as a side effect of what's found,
-     * which is why they're derived from the paths rather than read from markers
-     * of their own: a folder that exists is proof of the name it was given.
+     * Scan all known roots together so a fallback folder cannot hide the
+     * selected tree (or vice versa). The markers recover chapter paths only;
+     * source and series ownership still requires independent index metadata.
      */
     @Synchronized
-    fun rebuild(context: Context, downloadsRoot: File): Int {
+    fun rebuild(context: Context, downloadsRoots: List<File>): Int {
         load(context)
         val before = chapters.toMap()
-        val found = scan(downloadsRoot)
-        if (found > 0 || chapters != before) save(context)
+        val found = scan(downloadsRoots)
+        if (chapters != before) save(context)
         return found
     }
 
     /** The walk itself, without the load/save around it, so [load] can reuse it. */
-    private fun scan(downloadsRoot: File): Int {
-        if (!downloadsRoot.isDirectory) return 0
-        val observed = mutableListOf<Pair<String, String>>()
-        runCatching {
-            downloadsRoot.listFiles()?.filter { it.isDirectory }?.forEach { sourceDir ->
-                sourceDir.listFiles()?.filter { it.isDirectory }?.forEach { seriesDir ->
-                    seriesDir.listFiles()?.filter { it.isDirectory }?.forEach { chapterDir ->
-                        val marker = File(chapterDir, ID_MARKER)
-                        if (!marker.isFile) return@forEach
-                        val id = runCatching { marker.readText().trim() }.getOrNull()
-                        if (id.isNullOrBlank()) return@forEach
-                        val path =
-                            "${sourceDir.name}/${seriesDir.name}/${chapterDir.name}"
-                        if (isSafeStoredChapterPath(path)) observed += id to path
-                    }
-                }
-            }
-        }
+    private fun scan(downloadsRoots: List<File>): Int {
+        val observed = collectScannedChapterMarkers(downloadsRoots)
         val unique = uniqueScannedChapterPaths(observed)
         // A duplicated marker in different folders is ambiguous, not a reason
         // to select whichever folder the filesystem listed last.
@@ -327,13 +311,15 @@ internal object DownloadPaths {
     ): Int {
         load(context)
         if (!downloadsRoot.isDirectory || candidates.isEmpty()) return 0
+        val unresolved = candidates.filterNot { chapters.containsKey(it.chapterId) }
+        if (unresolved.isEmpty()) return 0
 
         val sourceDirs = downloadsRoot.listFiles()?.filter { it.isDirectory }.orEmpty()
         if (sourceDirs.isEmpty()) return 0
         val sourceNames = SourceNames.all(context)
         var recovered = 0
 
-        candidates
+        unresolved
             .filter { it.sourceId.isNotBlank() && it.seriesId.isNotBlank() && it.chapterId.isNotBlank() }
             .groupBy { it.sourceId to it.seriesId }
             .forEach { (seriesKey, seriesCandidates) ->
@@ -358,6 +344,9 @@ internal object DownloadPaths {
                         setOf(clean(candidate.chapterName, "Chapter")),
                     ) ?: return@chapterLoop
                     if (!File(chapterDir, ".complete").isFile) return@chapterLoop
+                    val marker = File(chapterDir, ID_MARKER)
+                    if (marker.exists() && runCatching { marker.readText().trim() }
+                            .getOrNull() != candidate.chapterId) return@chapterLoop
 
                     chapters[candidate.chapterId] =
                         "${sourceDir.name}/${seriesDir.name}/${chapterDir.name}"
@@ -432,7 +421,7 @@ internal object DownloadPaths {
         // while the downloads sat safely in a folder outside it. The second case
         // is the one worth handling, and the markers make it recoverable — so
         // scan once per process rather than quietly reporting nothing downloaded.
-        scan(File(StorageLocation.base(context), StorageLocation.DOWNLOADS))
+        scan(StorageLocation.downloadReadRoots(context))
         if (chapters.isNotEmpty()) save(context)
     }
 

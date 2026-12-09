@@ -30,11 +30,10 @@ data class DownloadedSeries(
  * So the service writes a record here as each chapter completes. Two properties
  * matter:
  *
- * - **It is a cache, not the truth.** The pages on disk are the truth. [list]
- *   drops any record whose chapter is no longer complete, which is what keeps it
- *   correct across the delete paths that don't know this file exists — "Delete
- *   downloads" on a series screen, "Delete all" in More, or the user clearing app
- *   storage.
+ * - **It is retained identity metadata, not proof of availability.** The
+ *   pages on disk determine the verified offline view. Recovery adds records
+ *   without dropping unreadable ones; an incomplete scan is not deletion
+ *   evidence. Readers still verify page integrity before offering offline access.
  * - **It backfills from the library.** Chapters downloaded before this index
  *   existed have no record. For anything saved to the library the mapping can be
  *   recovered anyway: `ChapterCache` now uses source-qualified series IDs,
@@ -64,8 +63,7 @@ object DownloadIndex {
         // the series finishes. ensure() is idempotent, so later chapters reuse
         // the same file instead of fetching the image again.
         val localCover = DownloadCovers.ensure(context, item)
-        val current = DownloadIndexStorage.read(context).associateBy { it.chapterId }.toMutableMap()
-        current[item.chapterId] = DownloadIndexRecord(
+        val record = DownloadIndexRecord(
             chapterId = item.chapterId,
             chapterName = item.chapterName,
             sourceId = item.sourceId,
@@ -73,7 +71,9 @@ object DownloadIndex {
             title = item.seriesTitle,
             cover = localCover
         )
-        DownloadIndexStorage.write(context, current.values.toList())
+        DownloadIndexStorage.update(context) { current ->
+            current.filterNot { it.chapterId == item.chapterId } + record
+        }
     }
 
     // ---------- reading ----------
@@ -108,9 +108,9 @@ object DownloadIndex {
 
     /** Quickly display locally verified records without legacy recovery. */
     fun listIndexed(context: Context): List<DownloadedSeries> {
-        cached?.let { return it }
+        // Always verify against the current storage, not a previous scan.
         val app = context.applicationContext
-        val valid = verifiedIndexedDownloadRecords(DownloadIndexStorage.read(app)) {
+        val valid = verifiedIndexedDownloadRecords(DownloadIndexStorage.readForRecovery(app)) {
             Downloads.isComplete(app, it)
         }
         return groupDownloadedRecords(valid) { Downloads.sizeOf(app, it) }
@@ -138,14 +138,14 @@ object DownloadIndex {
         // against an obsolete path mapping, then merge the self-describing tree
         // back into DownloadPaths before the index asks where chapters live.
         Downloads.invalidateCompletion()
-        DownloadPaths.rebuild(appContext, Downloads.downloadsRoot(appContext))
+        DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
 
         var result = DownloadIndexBuilder.build(appContext)
 
         if (result.isEmpty() && Downloads.count(appContext) > 0) {
             DownloadIndexBuilder.clearRecovery(appContext)
             Downloads.invalidateCompletion()
-            DownloadPaths.rebuild(appContext, Downloads.downloadsRoot(appContext))
+            DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
             result = DownloadIndexBuilder.build(appContext)
         }
 
@@ -221,6 +221,8 @@ object DownloadIndex {
         val gone = series.chapters.map { it.chapterId }.toSet()
         Downloads.deleteMany(context, gone)
         DownloadCovers.delete(context, series.sourceId, series.seriesId)
-        DownloadIndexStorage.write(context, DownloadIndexStorage.read(context).filterNot { it.chapterId in gone })
+        DownloadIndexStorage.update(context) { records ->
+            records.filterNot { it.chapterId in gone }
+        }
     }
 }

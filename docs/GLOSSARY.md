@@ -35,3 +35,6 @@ narrower meaning here than in general use, the Yomu meaning is given.
 | **`latest` release / tag** | The rolling GitHub prerelease that a manual **Build APK** run with `publish` ticked publishes to, and the git tag it is attached to (moved fast-forward only). Pushes to `main` never publish. |
 | **Manual publish** | Actions → Build APK → Run workflow on `main` with the `publish` input. The only way a release is published; refused for a version that is not newer than the published one. |
 | **Local network host** | A host whose traffic stays on the user's network (loopback, private and link-local addresses, `.local`, `.lan`, `.home.arpa`, `.internal`, single-label names); exempt from the cleartext rules. |
+| **Download index record** | Durable source, series and chapter identity in `downloads_index.json`; a retained record does not prove its pages are currently readable. |
+| **Verified offline chapter** | A chapter whose local page files and completion marker pass the integrity check. Only verified chapters are presented as available offline. |
+| **Storage fallback** | App-internal storage used when a selected download folder cannot be opened for writing. Known saved paths in either root can still be checked for reading. |
