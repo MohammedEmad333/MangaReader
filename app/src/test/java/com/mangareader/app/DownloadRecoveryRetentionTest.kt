@@ -59,6 +59,40 @@ class DownloadRecoveryRetentionTest {
         }
     }
 
+    @Test fun aRecoveryCanRepairBlankIdentityButCannotReplaceValidMetadata() {
+        val invalid = record("repair").copy(sourceId = "")
+        val valid = record("existing", "keep-cover")
+        val repaired = record("repair", "restored-cover")
+        val merged = mergeRecoveredDownloadRecords(
+            listOf(invalid, valid), listOf(repaired, record("existing")),
+        )
+        assertEquals(listOf(repaired, valid), merged)
+    }
+
+    @Test fun markerScanIncludesFallbackAndSelectedRootsAndRejectsConflicts() {
+        val temp = Files.createTempDirectory("download-markers").toFile()
+        try {
+            val selected = File(temp, "selected")
+            val fallback = File(temp, "fallback")
+            fun marker(root: File, path: String, id: String) {
+                val dir = File(root, path).apply { mkdirs() }
+                File(dir, ".chapterid").writeText(id)
+            }
+            marker(selected, "Source/Series/Chapter 1", "external")
+            marker(fallback, "Source/Series/Chapter 2", "internal")
+            marker(selected, "Source/Series/Chapter 3", "conflict")
+            marker(fallback, "Source/Series/Chapter 4", "conflict")
+            val roots = listOf(selected, fallback, File(temp, "not-mounted"), selected)
+            assertEquals(
+                mapOf("external" to "Source/Series/Chapter 1",
+                    "internal" to "Source/Series/Chapter 2"),
+                uniqueScannedChapterPaths(collectScannedChapterMarkers(roots)),
+            )
+        } finally {
+            temp.deleteRecursively()
+        }
+    }
+
     @Test fun concurrentWriteProbesDoNotInterfereOrLeaveFiles() {
         val temp = Files.createTempDirectory("download-probes").toFile()
         val pool = Executors.newFixedThreadPool(8)

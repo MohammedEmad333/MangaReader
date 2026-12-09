@@ -4,10 +4,11 @@ import android.content.Context
 import java.io.IOException
 
 internal object DownloadIndexBuilder {
-    private const val RECOVERY_DONE = "download_index_recovered"
+    // Reopen the old one-shot gate once for the multi-root recovery policy.
+    private const val RECOVERY_DONE = "download_index_recovered_v2"
 
     fun build(context: Context): List<DownloadedSeries> {
-        val stored = DownloadIndexStorage.read(context)
+        val stored = DownloadIndexStorage.readForRecovery(context)
         val selectedUnavailable = StorageLocation.chosen(context) != null &&
             !StorageLocation.active(context)
         // An incomplete fallback scan must not consume the recovery stamp.
@@ -79,15 +80,6 @@ internal object DownloadIndexBuilder {
             }
         }
 
-        if (scanned && !selectedUnavailable) {
-            runCatching {
-                prefs(context)
-                    .edit()
-                    .putBoolean(RECOVERY_DONE, true)
-                    .apply()
-            }
-        }
-
         // Persist recovered records so the expensive repair is one-time and
         // later launches do not depend on the library/cache still being present.
         if (recovered.isNotEmpty()) {
@@ -100,7 +92,16 @@ internal object DownloadIndexBuilder {
             if (!persisted) throw IOException("Could not safely update the download index")
         }
 
-        return groupDownloadedRecords(live + recovered) { chapterId ->
+        if (scanned && !selectedUnavailable) {
+            runCatching {
+                prefs(context)
+                    .edit()
+                    .putBoolean(RECOVERY_DONE, true)
+                    .apply()
+            }
+        }
+
+        return groupDownloadedRecords((live + recovered).distinctBy { it.chapterId }) { chapterId ->
             Downloads.sizeOf(context, chapterId)
         }
     }

@@ -24,12 +24,15 @@ for old folders whose marker files are missing.
 The verified offline view and persisted identity index are different things.
 Recovery adds newly found records to the latest persisted index without
 removing temporarily unreadable records. An invalid index read prevents a
-write rather than silently replacing the original data. Known mapped folders
-are checked in the active, selected and app-internal roots; a non-active
+write rather than silently replacing the original data. Chapter marker scans consider the active, selected and app-internal roots
+together and reject conflicting relative paths. Known mapped folders
+are checked in those roots; a non-active
 readable-tree folder needs a matching `.chapterid`. Copies are not merged.
 The Downloads view labels partial totals and retained, unverified records.
 See [ADR 0006](adr/0006-retain-download-index-on-partial-scans.md).
 
-This does not scan arbitrary old locations, infer unknown identities in
-alternate roots, or change bulk-delete/migration policy. Verify on a real
+Retry reopens legacy recovery; returning to the activity also rechecks
+storage access. This does not scan arbitrary old locations, infer unknown
+identities from unmarked alternate-root folder names, or change
+bulk-delete/migration policy. Verify on a real
 device with external storage becoming unavailable and returning.

@@ -1,5 +1,6 @@
 package com.mangareader.app
 
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +51,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -167,6 +171,21 @@ internal fun DownloadsTab(
         if (refreshing) refreshing = false
     }
 
+    // Recheck storage when returning from Android's permission screen.
+    val activity = context as? ComponentActivity
+    DisposableEffect(activity) {
+        var backgrounded = false
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) backgrounded = true
+            if (event == Lifecycle.Event.ON_RESUME && backgrounded) {
+                backgrounded = false
+                localTick++
+            }
+        }
+        activity?.lifecycle?.addObserver(observer)
+        onDispose { activity?.lifecycle?.removeObserver(observer) }
+    }
+
     val revision = downloadTick + localTick
     val load by produceState(DownloadsLoadState(), revision) {
         val app = context.applicationContext
@@ -229,6 +248,7 @@ internal fun DownloadsTab(
     }
     // UI timer is independent from potentially blocking disk IO.
     val scanSlow by produceState(false, revision) {
+        value = false
         delay(12_000L)
         value = true
     }
@@ -301,7 +321,7 @@ internal fun DownloadsTab(
         }
         val loadWarning = load.error ?: if (scanSlow && !load.complete) {
             "Reading local download folders is taking longer than expected."
-        } else if (load.storageUnavailable) {
+        } else if (load.storageUnavailable || load.unverifiedRecords > 0) {
             "Recheck storage access and saved chapters."
         } else null
         if (loadWarning != null) {
@@ -315,9 +335,10 @@ internal fun DownloadsTab(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 TextButton(onClick = {
-                    StorageLocation.invalidate()
-                    Downloads.invalidateCompletion()
-                    localTick++
+                    scope.launch {
+                        withContext(Dispatchers.IO) { DownloadIndex.forgetRecovery(context) }
+                        localTick++
+                    }
                 }) { Text("Retry") }
             }
         }

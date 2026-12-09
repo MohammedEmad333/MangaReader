@@ -194,7 +194,7 @@ internal object StorageLocation {
      * opinion, not scoped storage's. The only honest test is a real file.
      */
     fun ensureWritable(dir: File): Boolean = runCatching {
-        if (!dir.exists() && !dir.mkdirs()) return false
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return false
         if (!dir.isDirectory) return false
         // Each caller owns its own probe. Two simultaneous resolutions must
         // never overwrite or delete each other's proof of write access.

@@ -110,7 +110,7 @@ object DownloadIndex {
     fun listIndexed(context: Context): List<DownloadedSeries> {
         // Always verify against the current storage, not a previous scan.
         val app = context.applicationContext
-        val valid = verifiedIndexedDownloadRecords(DownloadIndexStorage.read(app)) {
+        val valid = verifiedIndexedDownloadRecords(DownloadIndexStorage.readForRecovery(app)) {
             Downloads.isComplete(app, it)
         }
         return groupDownloadedRecords(valid) { Downloads.sizeOf(app, it) }
@@ -138,14 +138,14 @@ object DownloadIndex {
         // against an obsolete path mapping, then merge the self-describing tree
         // back into DownloadPaths before the index asks where chapters live.
         Downloads.invalidateCompletion()
-        DownloadPaths.rebuild(appContext, Downloads.downloadsRoot(appContext))
+        DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
 
         var result = DownloadIndexBuilder.build(appContext)
 
         if (result.isEmpty() && Downloads.count(appContext) > 0) {
             DownloadIndexBuilder.clearRecovery(appContext)
             Downloads.invalidateCompletion()
-            DownloadPaths.rebuild(appContext, Downloads.downloadsRoot(appContext))
+            DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
             result = DownloadIndexBuilder.build(appContext)
         }
 

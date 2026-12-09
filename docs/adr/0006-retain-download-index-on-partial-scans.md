@@ -21,15 +21,17 @@ The visible list still requires actual page integrity; retained metadata is
 not a promise that a chapter is playable.
 
 Storage resolution serializes its cached decision and uses independent
-temporary write probes. Known mapped chapters can be found in the active,
-selected and internal fallback roots. Alternate readable-tree paths require
+temporary write probes. Chapter-marker scans collect evidence across the active, selected and
+internal fallback roots before resolving conflicting paths. Known mapped
+chapters can be found in those roots. Alternate readable-tree paths require
 matching chapter markers; copies are not combined. Legacy hashed paths remain
 supported. Unmarked recovery remains scoped to the active root, not guessed
 across alternate trees.
 
-The Downloads tab revalidates on refresh and distinguishes verified counts
-from retained but unverified records. A fallback scan does not consume the
-legacy recovery stamp.
+The Downloads tab revalidates on refresh and when the activity resumes,
+and distinguishes verified counts from retained but unverified records.
+Retry reopens the legacy recovery gate. A fallback scan does not consume
+the recovery stamp, and a failed index write cannot stamp recovery complete.
 
 ## Alternatives considered
 
@@ -45,8 +47,9 @@ legacy recovery stamp.
 Existing JSON formats and application identity remain unchanged. Metadata may
 remain for files deleted outside the application; these records are not shown as
 verified offline. Full scans still do disk I/O and may take time. This change
-does not introduce a history of previously selected folders, automatic discovery
-of unmapped alternate-tree folders, or new bulk-delete/move semantics. Those
+does not introduce a history of previously selected folders, automatic
+name-based recovery of unmarked alternate-tree folders, or new bulk-delete/move
+semantics. Those
 require separate validation before changing destructive storage operations.
 Real-device verification of permission revocation and restoration is required.
 

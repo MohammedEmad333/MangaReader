@@ -55,6 +55,69 @@ class OfflineDownloadsDeviceTest {
         }
     }
 
+    @Test fun selectedAndFallbackReadableFoldersAreBothVerified() {
+        val before = DownloadIndexStorage.read(context)
+        val previous = StorageLocation.chosen(context)
+        val prefix = "multi-root-" + UUID.randomUUID().toString()
+        val selected = File(context.cacheDir, prefix)
+        val selectedRoot = File(StorageLocation.appFolderIn(selected), StorageLocation.DOWNLOADS)
+        val internalRoot = File(context.filesDir, StorageLocation.DOWNLOADS)
+        val records = listOf("selected", "internal").map { suffix ->
+            DownloadIndexRecord(
+                chapterId = "$prefix-$suffix", chapterName = suffix,
+                sourceId = prefix, seriesId = prefix, title = prefix, cover = "",
+            )
+        }
+        val folders = mutableListOf<File>()
+        try {
+            StorageLocation.set(context, selected)
+            for ((index, record) in records.withIndex()) {
+                val path = DownloadPaths.register(context, DownloadItem(
+                    sourceId = record.sourceId, seriesId = record.seriesId,
+                    seriesTitle = record.title, chapterId = record.chapterId,
+                    chapterName = record.chapterName, cover = "",
+                ), prefix)
+                val folder = File(if (index == 0) selectedRoot else internalRoot, path)
+                folders += folder
+                assertTrue(folder.mkdirs())
+                File(folder, "0000").writeBytes(byteArrayOf(1, 2, 3))
+                File(folder, ".complete").writeText("1")
+                File(folder, ".chapterid").writeText(record.chapterId)
+            }
+            DownloadIndexStorage.write(context, before + records)
+            Downloads.invalidateCompletion()
+            val visible = DownloadIndex.listIndexed(context).single { it.seriesId == prefix }
+            assertEquals(records.map { it.chapterId }.toSet(),
+                visible.chapters.map { it.chapterId }.toSet())
+
+            // Simulate losing access to one chapter, then restoring the folder.
+            val external = folders.first()
+            val hidden = File(external.parentFile, "temporarily-unavailable")
+            assertTrue(external.renameTo(hidden))
+            try {
+                Downloads.invalidateCompletion()
+                assertEquals(listOf(records[1].chapterId),
+                    DownloadIndex.listIndexed(context).single { it.seriesId == prefix }
+                        .chapters.map { it.chapterId })
+                assertEquals(before + records, DownloadIndexStorage.read(context))
+            } finally {
+                assertTrue(hidden.renameTo(external))
+            }
+            Downloads.invalidateCompletion()
+            assertEquals(2, DownloadIndex.listIndexed(context).single { it.seriesId == prefix }
+                .chapters.size)
+        } finally {
+            DownloadIndexStorage.write(context, before)
+            DownloadPaths.forgetMany(context, records.map { it.chapterId })
+            folders.forEach { it.deleteRecursively() }
+            selected.deleteRecursively()
+            File(internalRoot, prefix).deleteRecursively()
+            if (previous == null) StorageLocation.clear(context)
+            else StorageLocation.set(context, previous)
+            Downloads.invalidateCompletion()
+        }
+    }
+
     @Test fun verifiedChapterAppearsWithoutNetworkAndMissingPageIsExcluded() {
         val before = DownloadIndexStorage.read(context)
         val chapterId = "offline-device-" + UUID.randomUUID().toString()

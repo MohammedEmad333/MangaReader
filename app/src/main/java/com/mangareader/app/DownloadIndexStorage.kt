@@ -25,6 +25,10 @@ internal object DownloadIndexStorage {
     fun read(context: Context): List<DownloadIndexRecord> =
         runCatching { readRecords(context) }.getOrDefault(emptyList())
 
+    /** A scan must report a damaged index rather than presenting a false empty list. */
+    @Synchronized
+    fun readForRecovery(context: Context): List<DownloadIndexRecord> = readRecords(context)
+
     // Mutations must not confuse a failed read with an empty index.
     private fun readRecords(context: Context): List<DownloadIndexRecord> {
         val target = file(context)
@@ -96,8 +100,23 @@ internal fun mergeRecoveredDownloadRecords(
     stored: List<DownloadIndexRecord>,
     recovered: List<DownloadIndexRecord>,
 ): List<DownloadIndexRecord> {
-    val existingIds = stored.mapTo(mutableSetOf()) { it.chapterId }
-    return stored + recovered.filter { existingIds.add(it.chapterId) }
+    val merged = linkedMapOf<String, DownloadIndexRecord>()
+    stored.forEach { record ->
+        val previous = merged[record.chapterId]
+        if (previous == null || previous.sourceId.isBlank() || previous.seriesId.isBlank()) {
+            merged[record.chapterId] = record
+        }
+    }
+    recovered.forEach { record ->
+        val previous = merged[record.chapterId]
+        if (record.chapterId.isNotBlank() && record.sourceId.isNotBlank() &&
+            record.seriesId.isNotBlank() &&
+            (previous == null || previous.sourceId.isBlank() || previous.seriesId.isBlank())
+        ) {
+            merged[record.chapterId] = record
+        }
+    }
+    return merged.values.toList()
 }
 
 /** Report unknown availability without presenting unverified rows as playable. */
