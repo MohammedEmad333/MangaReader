@@ -327,13 +327,15 @@ internal object DownloadPaths {
     ): Int {
         load(context)
         if (!downloadsRoot.isDirectory || candidates.isEmpty()) return 0
+        val unresolved = candidates.filterNot { chapters.containsKey(it.chapterId) }
+        if (unresolved.isEmpty()) return 0
 
         val sourceDirs = downloadsRoot.listFiles()?.filter { it.isDirectory }.orEmpty()
         if (sourceDirs.isEmpty()) return 0
         val sourceNames = SourceNames.all(context)
         var recovered = 0
 
-        candidates
+        unresolved
             .filter { it.sourceId.isNotBlank() && it.seriesId.isNotBlank() && it.chapterId.isNotBlank() }
             .groupBy { it.sourceId to it.seriesId }
             .forEach { (seriesKey, seriesCandidates) ->
@@ -358,6 +360,9 @@ internal object DownloadPaths {
                         setOf(clean(candidate.chapterName, "Chapter")),
                     ) ?: return@chapterLoop
                     if (!File(chapterDir, ".complete").isFile) return@chapterLoop
+                    val marker = File(chapterDir, ID_MARKER)
+                    if (marker.exists() && runCatching { marker.readText().trim() }
+                            .getOrNull() != candidate.chapterId) return@chapterLoop
 
                     chapters[candidate.chapterId] =
                         "${sourceDir.name}/${seriesDir.name}/${chapterDir.name}"

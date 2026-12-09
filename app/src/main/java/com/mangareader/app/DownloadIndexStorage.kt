@@ -21,14 +21,19 @@ internal object DownloadIndexStorage {
     private fun file(context: Context): File =
         File(context.applicationContext.filesDir, FILE)
 
-    fun read(context: Context): List<DownloadIndexRecord> = runCatching {
+    @Synchronized
+    fun read(context: Context): List<DownloadIndexRecord> =
+        runCatching { readRecords(context) }.getOrDefault(emptyList())
+
+    // Mutations must not confuse a failed read with an empty index.
+    private fun readRecords(context: Context): List<DownloadIndexRecord> {
         val target = file(context)
         if (!target.exists() && !File(target.path + ".bak").exists()) return emptyList()
 
         val arr = JSONArray(
             AtomicFile(target).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
         )
-        (0 until arr.length()).map { index ->
+        return (0 until arr.length()).map { index ->
             val obj = arr.getJSONObject(index)
             DownloadIndexRecord(
                 chapterId = obj.getString("chapterId"),
@@ -39,13 +44,28 @@ internal object DownloadIndexStorage {
                 cover = obj.optString("cover"),
             )
         }
-    }.getOrDefault(emptyList())
+    }
 
+    /** One read-modify-write transaction, shared by recovery and queue updates. */
+    @Synchronized
+    fun update(
+        context: Context,
+        transform: (List<DownloadIndexRecord>) -> List<DownloadIndexRecord>,
+    ): Boolean = runCatching {
+        val before = readRecords(context)
+        val after = transform(before)
+        if (after != before) writeRecords(context, after)
+    }.isSuccess
+
+    @Synchronized
     fun write(
         context: Context,
         records: List<DownloadIndexRecord>,
     ) {
-        runCatching {
+        runCatching { writeRecords(context, records) }
+    }
+
+    private fun writeRecords(context: Context, records: List<DownloadIndexRecord>) {
             val arr = JSONArray()
             records.forEach { record ->
                 arr.put(
@@ -68,6 +88,27 @@ internal object DownloadIndexStorage {
                 atomic.failWrite(output)
                 throw error
             }
-        }
     }
+}
+
+/** Recovery adds evidence; an unreadable or missing folder is not a deletion. */
+internal fun mergeRecoveredDownloadRecords(
+    stored: List<DownloadIndexRecord>,
+    recovered: List<DownloadIndexRecord>,
+): List<DownloadIndexRecord> {
+    val existingIds = stored.mapTo(mutableSetOf()) { it.chapterId }
+    return stored + recovered.filter { existingIds.add(it.chapterId) }
+}
+
+/** Report unknown availability without presenting unverified rows as playable. */
+internal fun unverifiedDownloadRecordCount(
+    records: List<DownloadIndexRecord>,
+    verified: List<DownloadedSeries>,
+): Int {
+    val ids = verified.flatMap { series -> series.chapters.map { it.chapterId } }.toSet()
+    return records.asSequence()
+        .filter { it.chapterId.isNotBlank() && it.sourceId.isNotBlank() && it.seriesId.isNotBlank() }
+        .map { it.chapterId }
+        .distinct()
+        .count { it !in ids }
 }

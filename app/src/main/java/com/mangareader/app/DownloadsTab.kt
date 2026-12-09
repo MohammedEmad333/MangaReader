@@ -140,6 +140,7 @@ private data class DownloadsLoadState(
     val complete: Boolean = false,
     val error: String? = null,
     val storageUnavailable: Boolean = false,
+    val unverifiedRecords: Int = 0,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -171,17 +172,28 @@ internal fun DownloadsTab(
         val app = context.applicationContext
         // The selected SD card may have returned since an earlier access
         // failure. Re-resolve its location before reading any saved chapters.
-        StorageLocation.invalidate()
         var indexed: List<DownloadedSeries>? = null
         var unavailable = false
+        var unverifiedRecords = 0
+        value = DownloadsLoadState()
         try {
             val snapshot = withContext(Dispatchers.IO) {
-                DownloadIndex.listIndexed(app) to
-                    (StorageLocation.chosen(app) != null && !StorageLocation.active(app))
+                StorageLocation.invalidate()
+                Downloads.invalidateCompletion()
+                val items = DownloadIndex.listIndexed(app)
+                Triple(
+                    items,
+                    StorageLocation.chosen(app) != null && !StorageLocation.active(app),
+                    unverifiedDownloadRecordCount(DownloadIndexStorage.read(app), items),
+                )
             }
             indexed = snapshot.first
             unavailable = snapshot.second
-            value = DownloadsLoadState(items = indexed, storageUnavailable = unavailable)
+            unverifiedRecords = snapshot.third
+            value = DownloadsLoadState(
+                items = indexed, storageUnavailable = unavailable,
+                unverifiedRecords = unverifiedRecords,
+            )
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -189,18 +201,24 @@ internal fun DownloadsTab(
         }
         try {
             val recovered = withContext(Dispatchers.IO) {
-                DownloadIndex.list(app) to
-                    (StorageLocation.chosen(app) != null && !StorageLocation.active(app))
+                val items = DownloadIndex.list(app)
+                Triple(
+                    items,
+                    StorageLocation.chosen(app) != null && !StorageLocation.active(app),
+                    unverifiedDownloadRecordCount(DownloadIndexStorage.read(app), items),
+                )
             }
             value = DownloadsLoadState(
                 items = recovered.first, complete = true,
                 storageUnavailable = recovered.second,
+                unverifiedRecords = recovered.third,
             )
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
             value = DownloadsLoadState(
                 items = indexed, complete = true, storageUnavailable = unavailable,
+                unverifiedRecords = unverifiedRecords,
                 error = if (indexed == null) {
                     "Could not read the download folder. Check storage access and retry."
                 } else {
@@ -254,6 +272,8 @@ internal fun DownloadsTab(
             failedCount = failedCount,
             onOpenQueue = onOpenQueue,
             checkingOffline = checkingOffline,
+            partial = !load.complete || load.storageUnavailable || load.error != null ||
+                load.unverifiedRecords > 0,
             onCheckOffline = {
                 if (!checkingOffline) scope.launch {
                     checkingOffline = true
@@ -272,8 +292,8 @@ internal fun DownloadsTab(
 
         if (load.storageUnavailable) {
             Text(
-                "Selected download folder unavailable. Reconnect storage or restore " +
-                    "file permission; your saved files were not deleted.",
+                "Selected folder could not be opened for writing. Accessible saved chapters " +
+                    "are listed; check storage and All files access. No files are deleted by this scan.",
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
@@ -281,6 +301,8 @@ internal fun DownloadsTab(
         }
         val loadWarning = load.error ?: if (scanSlow && !load.complete) {
             "Reading local download folders is taking longer than expected."
+        } else if (load.storageUnavailable) {
+            "Recheck storage access and saved chapters."
         } else null
         if (loadWarning != null) {
             Row(
@@ -302,6 +324,15 @@ internal fun DownloadsTab(
         if (loaded != null && !load.complete && series.isNotEmpty()) {
             Text(
                 "Showing verified saved chapters while checking older folders…",
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
+        if (load.unverifiedRecords > 0) {
+            Text(
+                "${load.unverifiedRecords} saved chapter records are not currently verified " +
+                    "(unavailable, incomplete, or removed). Their index metadata is retained.",
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -349,6 +380,8 @@ internal fun DownloadsTab(
                 Text(
                     if (load.storageUnavailable) {
                         "Reconnect the selected download folder to view your saved files."
+                    } else if (load.unverifiedRecords > 0 || load.error != null) {
+                        "No chapters could be verified. Check storage and retry."
                     } else "Nothing downloaded yet.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
