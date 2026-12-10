@@ -27,12 +27,24 @@ cached chapter lists. Reject conflicting source/series owners. Filter
 legacy lookups against observed hash directory names before filesystem
 verification. Keep ADR 0006's retained identity and offline integrity rules.
 
-Within a single refresh, share directory verification between index and
-recovery stages. Resolve paths again after metadata reconciliation and
-discard evidence at the end of the refresh. A previous verified list may
-be displayed immediately in the same process, explicitly labeled stale,
-with its open/delete actions disabled until current verification. Never
-use a display snapshot as permission to read or delete a chapter.
+Within a single refresh, share directory verification and size measurements
+between index and recovery stages. Resolve paths again after metadata
+reconciliation and discard evidence at the end of the refresh.
+
+Persist a bounded, versioned display snapshot in the app's cache directory
+using AtomicFile, scoped to the configured path and permission state.
+Discard it after 24 hours or on malformed data. It contains a previously
+verified list, not authoritative chapter identities or integrity evidence.
+A single-flight application-scope coordinator shares active requests,
+serializes replacement scans and publishes progressive states. Mutation
+revisions and storage keys fence stale scan results. Previous snapshots
+are labeled and their open/delete actions disabled until verification.
+Failed scans cannot replace the persistent display snapshot.
+
+This design adapts the architectural ideas in Mihon's DownloadCache and
+DownloadProvider and Aniyomi's AnimeDownloadCache, not their code or
+directory-name-only completion assumptions. Yomu keeps its stronger
+completion marker and page integrity checks.
 
 ## Alternatives
 
@@ -53,11 +65,19 @@ The in-memory refresh cache can reduce duplicate work but does not eliminate
 cold scans; the reader and explicit repair still verify independently.
 No previous location history, automatic import of ambiguous/unmarked alternate
 folders, persistent integrity cache, or new bulk-delete/migration behavior
-is introduced. Measure actual recovery and latency on the reported device
-before publishing.
+is introduced. Explicit mutations trigger revision-based reconciliation;
+cross-refresh per-file verification reuse remains a separate optimization
+requiring evidence and tests. Measure actual recovery and latency on the
+reported device before publishing.
 
 ## References
 
 - [ADR 0006](0006-retain-download-index-on-partial-scans.md)
 - [Download path recovery](../DOWNLOAD_PATH_INDEX_RECOVERY.md)
 - `DownloadStorageAudit.kt`, `DownloadIndexScan.kt`, `DownloadIndexBuilder.kt`
+
+### Upstream architectural references
+
+- [Mihon DownloadCache, pinned](https://github.com/mihonapp/mihon/blob/f7f294511bd6ffaf67cd9bd4dec5f643888c8346/app/src/main/java/eu/kanade/tachiyomi/data/download/DownloadCache.kt)
+- [Mihon DownloadProvider, pinned](https://github.com/mihonapp/mihon/blob/f7f294511bd6ffaf67cd9bd4dec5f643888c8346/app/src/main/java/eu/kanade/tachiyomi/data/download/DownloadProvider.kt)
+- [Aniyomi AnimeDownloadCache, pinned](https://github.com/aniyomiorg/aniyomi/blob/97414446b8a95994c72dd33c41c971a89d4d25b8/app/src/main/java/eu/kanade/tachiyomi/data/download/anime/AnimeDownloadCache.kt)

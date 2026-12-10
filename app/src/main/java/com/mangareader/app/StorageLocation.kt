@@ -135,12 +135,14 @@ internal object StorageLocation {
     fun set(context: Context, dir: File) {
         prefs(context).edit().putString(KEY, dir.absolutePath).apply()
         invalidate()
+        DownloadIndex.invalidate()
     }
 
     @Synchronized
     fun clear(context: Context) {
         prefs(context).edit().remove(KEY).apply()
         invalidate()
+        DownloadIndex.invalidate()
     }
 
     @Synchronized

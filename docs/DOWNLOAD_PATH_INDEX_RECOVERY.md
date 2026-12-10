@@ -52,8 +52,12 @@ queueing network downloads. Exact cached chapter IDs are considered when
 the chapter marker is known but ownership is missing; conflicting cached
 owners are not guessed. Legacy hash lookups are restricted to observed names.
 
-Normal refreshes reuse verification within a single scan and can show the
-previous verified list in-process while rechecking it (stale entries are
-not actionable). Explicit integrity verification remains independent. See
+Normal refreshes reuse verification and size measurements within a single
+scan. The coordinator shares an active refresh and fences obsolete results
+when downloads or the selected storage change. A disposable, atomic
+display snapshot can be restored from cacheDir after a restart, subject to
+the storage key and 24-hour expiry. Stale entries are explicitly labeled
+and cannot authorize opening or deleting chapters. Explicit integrity
+verification remains independent. See
 [ADR 0007](adr/0007-download-storage-inventory.md). Test with a large real
 library, permission changes, duplicate folders, and missing identities.

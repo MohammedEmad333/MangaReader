@@ -25,7 +25,7 @@ internal object DownloadIndexBuilder {
             context,
             Downloads.downloadsRoot(context),
         )
-        Downloads.invalidateCompletion()
+        Downloads.invalidateCompletion(invalidateIndex = false)
         scan.pathsChanged()
 
         val live = verifiedIndexedDownloadRecords(stored, scan::isComplete)
@@ -79,7 +79,9 @@ internal object DownloadIndexBuilder {
             for (entry in Library.list(context)) {
                 for (chapter in ChapterCache.load(context, entry.sourceId, entry.seriesId)) {
                     if (chapter.id.isBlank()) continue
-                    val id = DownloadAliases.resolve(context, chapter.id)
+                    // A current alias alone is not independent evidence of the
+                    // old folder's source/series ownership.
+                    val id = chapter.id
                     if (id in known) continue
                     if (id !in unresolvedComplete &&
                         (legacyHashes.isEmpty() || offlineKey(id) !in legacyHashes)) continue
@@ -123,9 +125,7 @@ internal object DownloadIndexBuilder {
             }
         }
 
-        return groupDownloadedRecords((live + recovered).distinctBy { it.chapterId }) { chapterId ->
-            Downloads.sizeOf(context, chapterId)
-        }
+        return groupDownloadedRecords((live + recovered).distinctBy { it.chapterId }, scan::sizeOf)
     }
 
     fun clearRecovery(context: Context) {

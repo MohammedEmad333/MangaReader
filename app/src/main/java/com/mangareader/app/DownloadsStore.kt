@@ -72,10 +72,10 @@ object Downloads {
         DownloadIndex.invalidate()
     }
 
-    fun invalidateCompletion() {
+    fun invalidateCompletion(invalidateIndex: Boolean = true) {
         completion.clear()
         sizes.clear()
-        DownloadIndex.invalidate()
+        if (invalidateIndex) DownloadIndex.invalidate()
     }
 
     fun isComplete(context: Context, chapterId: String): Boolean {
@@ -93,6 +93,7 @@ object Downloads {
         forget(chapterId)
         runCatching { File(dir, MARKER).writeText(pageCount.toString()) }
         runCatching { File(dir, DownloadPaths.ID_MARKER).writeText(chapterId) }
+        forget(chapterId)
     }
 
     fun pages(context: Context, chapterId: String): List<File> {
@@ -113,6 +114,8 @@ object Downloads {
         pruneEmptyParents(context, dir)
         DownloadPaths.forget(context, storedId)
         DownloadAliases.forget(context, chapterId)
+        forget(chapterId)
+        if (storedId != chapterId) forget(storedId)
     }
 
     /**
@@ -160,6 +163,7 @@ object Downloads {
 
         DownloadPaths.forgetMany(context, targets.map { it.storedId })
         DownloadAliases.forgetMany(context, targets.map { it.publicId })
+        invalidateCompletion()
     }
 
     private fun pruneEmptyParents(context: Context, from: File) {
@@ -182,6 +186,7 @@ object Downloads {
         roots(context).forEach { runCatching { it.deleteRecursively() } }
         DownloadPaths.clear(context)
         DownloadAliases.clear(context)
+        invalidateCompletion()
     }
 
     private fun roots(context: Context): List<File> =
