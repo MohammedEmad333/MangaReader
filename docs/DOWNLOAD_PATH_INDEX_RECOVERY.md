@@ -69,3 +69,10 @@ again; no page-header result is persisted across refreshes. The
 `LargeDownloadIndexScanTest` fixture exercises 20,000 small synthetic page
 files and checks operation counts, missing/invalid pages and inventory totals.
 Its CI runtime is not a prediction of Android external-storage latency.
+
+An unreadable identity index no longer prevents a physical storage audit;
+its ownership summary is explicitly unavailable, and no recovery write
+is offered from that report. Unmarked legacy recovery gathers competing
+metadata candidates before binding a folder; an ambiguous owner, a
+conflicting path, an incompatible owner-derived suffix, or an existing
+marker blocks automatic reassignment.

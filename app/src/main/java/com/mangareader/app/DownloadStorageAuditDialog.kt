@@ -36,7 +36,11 @@ internal fun DownloadStorageAuditDialog(
                         DownloadAuditKind.values().forEach { kind ->
                             Text("${kind.label}: ${formatBytes(audit.bytes(kind))} · ${audit.count(kind)} folders")
                         }
-                        Text("${audit.unmatchedRecords} index records not verified in this inventory")
+                        if (audit.indexReadable) {
+                            Text("${audit.unmatchedRecords} index records not verified in this inventory")
+                        } else {
+                            Text("The identity index could not be read. Folder classifications do not establish index ownership; the index has not been replaced.")
+                        }
                         Text(
                             "Only known download roots are included. Files may change during the scan. " +
                                 "No files are deleted, moved or downloaded by this audit.",
@@ -70,7 +74,7 @@ internal fun DownloadStorageAuditDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onRecover) { Text("Rescan identities") }
+            TextButton(enabled = audit.indexReadable, onClick = onRecover) { Text("Rescan identities") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Close") }

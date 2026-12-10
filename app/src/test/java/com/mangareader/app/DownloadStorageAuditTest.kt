@@ -70,4 +70,23 @@ class DownloadStorageAuditTest {
             base.deleteRecursively()
         }
     }
+
+    @Test fun damagedIndexDoesNotPreventPhysicalInventoryOrEstablishOwnership() {
+        val root = Files.createTempDirectory("storage-no-index").toFile()
+        try {
+            val folder = chapter(root, "Source/Series/Chapter", "known", true)
+            val result = auditDownloadStorage(
+                listOf(DownloadAuditRoot(root)),
+                listOf(DownloadAuditBinding("known", "known", folder)),
+                indexReadable = false,
+            )
+            assertFalse(result.indexReadable)
+            assertEquals(0, result.count(DownloadAuditKind.INDEXED_COMPLETE))
+            assertEquals(1, result.count(DownloadAuditKind.COMPLETE_UNLINKED))
+            assertEquals(root.walkTopDown().filter { it.isFile }.sumOf { it.length() }, result.totalBytes)
+            assertTrue(File(folder, ".chapterid").isFile)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

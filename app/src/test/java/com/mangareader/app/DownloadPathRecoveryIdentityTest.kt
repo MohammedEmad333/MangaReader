@@ -61,4 +61,29 @@ class DownloadPathRecoveryIdentityTest {
         )).isEmpty())
         assertNull(uniqueDownloadFolderOwner(mapOf("source" to "Folder"), ""))
     }
+
+    @Test fun sameNamedLegacyFolderRejectsCompetingChapters() {
+        val one = LegacyRecoveryBinding("source", "series", "id-one", "Source/Series/Chapter")
+        val two = one.copy(chapterId = "id-two")
+        val safe = one.copy(chapterId = "other", path = "Source/Series/Other")
+        assertEquals(listOf(safe), uniqueLegacyRecoveryBindings(listOf(one, two, safe)))
+        assertEquals(listOf(one), uniqueLegacyRecoveryBindings(listOf(one, one)))
+    }
+
+    @Test fun competingSourceOrSeriesOwnersAndAlternatePathsAreRejected() {
+        val one = LegacyRecoveryBinding("source", "series", "id-one", "Source/Series/Chapter")
+        val differentSource = one.copy(sourceId = "another", chapterId = "id-two", path = "Source/Series/Other")
+        val differentSeries = differentSource.copy(sourceId = "source", seriesId = "another")
+        val differentPath = one.copy(path = "Source/Series/Other")
+        assertTrue(uniqueLegacyRecoveryBindings(listOf(one, differentSource)).isEmpty())
+        assertTrue(uniqueLegacyRecoveryBindings(listOf(one, differentSeries)).isEmpty())
+        assertTrue(uniqueLegacyRecoveryBindings(listOf(one, differentPath)).isEmpty())
+    }
+
+    @Test fun suffixMustBelongToTheActualOwner() {
+        val suffix = offlineKey("owner").take(6)
+        assertTrue(legacyDownloadFolderMatches("Chapter ($suffix)", "Chapter", "owner"))
+        assertTrue(legacyDownloadFolderMatches("Chapter", "Chapter", "owner"))
+        assertTrue(!legacyDownloadFolderMatches("Chapter ($suffix)", "Chapter", "other"))
+    }
 }

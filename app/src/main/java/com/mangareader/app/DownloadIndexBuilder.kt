@@ -21,15 +21,11 @@ internal object DownloadIndexBuilder {
 
         // Repair readable folders before filtering stored records by isComplete:
         // without their path mapping the old records would be discarded first.
-        DownloadPaths.recoverUnmarkedFromIndex(
+        DownloadPaths.recoverUnmarkedFromMetadata(
             context,
             Downloads.downloadsRoot(context),
             stored,
-        )
-        ensureCurrent()
-        DownloadPaths.recoverUnmarkedFromLibrary(
-            context,
-            Downloads.downloadsRoot(context),
+            ensureCurrent,
         )
         Downloads.invalidateCompletion(invalidateIndex = false)
         scan.pathsChanged()

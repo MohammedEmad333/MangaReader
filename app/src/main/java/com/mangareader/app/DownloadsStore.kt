@@ -286,7 +286,7 @@ internal fun inspectOfflineChapter(dir: File): OfflineChapterIntegrity =
 /** One listing can serve both integrity checking and index size accounting. */
 internal fun inspectOfflineChapterEntries(
     dir: File,
-    children: Array<File>,
+    children: Array<out File>,
     verifyPage: (File) -> Boolean,
 ): OfflineChapterIntegrity {
     val marker = File(dir, ".complete")

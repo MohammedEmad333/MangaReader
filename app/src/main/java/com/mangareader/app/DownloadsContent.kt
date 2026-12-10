@@ -50,6 +50,7 @@ internal fun DownloadsHeader(
     onAuditStorage: () -> Unit = {},
     auditingStorage: Boolean = false,
     auditEnabled: Boolean = true,
+    repairEnabled: Boolean = auditEnabled,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -94,7 +95,7 @@ internal fun DownloadsHeader(
             }
             OutlinedButton(
                 onClick = onCheckOffline,
-                enabled = auditEnabled && !auditingStorage && !checkingOffline,
+                enabled = repairEnabled && !auditingStorage && !checkingOffline,
             ) {
                 Text(if (checkingOffline) "Checking offline chapters…" else "Check offline chapters")
             }

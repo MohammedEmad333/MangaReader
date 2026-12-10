@@ -34,6 +34,7 @@ internal data class DownloadStorageAudit(
     val folders: List<DownloadAuditFolder>,
     val unmatchedRecords: Int,
     val selectedUnavailable: Boolean,
+    val indexReadable: Boolean = true,
 ) {
     val totalBytes: Long get() = folders.sumOf { it.bytes }
     val totalFiles: Int get() = folders.sumOf { it.files }
@@ -65,6 +66,7 @@ internal fun auditDownloadStorage(
     roots: List<DownloadAuditRoot>,
     bindings: List<DownloadAuditBinding>,
     selectedUnavailable: Boolean = false,
+    indexReadable: Boolean = true,
 ): DownloadStorageAudit {
     val observations = mutableListOf<ChapterObservation>()
     val other = mutableListOf<DownloadAuditFolder>()
@@ -159,11 +161,12 @@ internal fun auditDownloadStorage(
         )
     }
 
-    val byPath = bindings.groupBy {
+    val trustedBindings = if (indexReadable) bindings else emptyList()
+    val byPath = trustedBindings.groupBy {
         runCatching { it.directory.canonicalPath }.getOrDefault(it.directory.absolutePath)
     }
     val byMarker = observations.mapNotNull { it.markerId }.groupingBy { it }.eachCount()
-    val knownIds = bindings.flatMap { listOf(it.chapterId, it.storedId) }.toSet()
+    val knownIds = trustedBindings.flatMap { listOf(it.chapterId, it.storedId) }.toSet()
     val verifiedRecords = mutableSetOf<String>()
     val folders = observations.map { observation ->
         val owners = byPath[observation.directory.path].orEmpty().distinctBy { it.chapterId }
@@ -200,14 +203,18 @@ internal fun auditDownloadStorage(
         (folders + other).sortedWith(compareBy<DownloadAuditFolder> {
             it.kind == DownloadAuditKind.INDEXED_COMPLETE
         }.thenByDescending { it.bytes }.thenBy { it.path }),
-        bindings.map { it.chapterId }.distinct().count { it !in verifiedRecords },
+        trustedBindings.map { it.chapterId }.distinct().count { it !in verifiedRecords },
         selectedUnavailable,
+        indexReadable,
     )
 }
 
 internal fun scanStoredDownloadStorage(context: Context): DownloadStorageAudit {
     val app = context.applicationContext
-    val records = DownloadIndexStorage.readForRecovery(app).filter {
+    // A corrupt identity index must not prevent an independent physical audit.
+    // Do not replace it, treat it as empty, or report a fabricated unmatched count.
+    val index = runCatching { DownloadIndexStorage.readForRecovery(app) }
+    val records = index.getOrNull().orEmpty().filter {
         it.chapterId.isNotBlank() && it.sourceId.isNotBlank() && it.seriesId.isNotBlank()
     }
     val bindings = records.map {
@@ -220,5 +227,6 @@ internal fun scanStoredDownloadStorage(context: Context): DownloadStorageAudit {
             StorageLocation.legacyReadRoots(app).map { DownloadAuditRoot(it, legacy = true) },
         bindings,
         selectedUnavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app),
+        indexReadable = index.isSuccess,
     )
 }

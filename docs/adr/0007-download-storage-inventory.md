@@ -94,3 +94,14 @@ are checked before committing recovered identities. Storage moves and
 activity resume invalidate the presentation generation. A cross-refresh
 page-content cache is deliberately not introduced: names, timestamps and
 lengths alone do not prove unchanged content.
+
+### Final recovery guardrails
+
+The physical inventory remains available after a failed identity-index read.
+It explicitly reports unavailable identity evidence instead of interpreting
+a corrupt index as an empty one. A metadata rescan is disabled in that
+report until the index can be read. For older unmarked folders, gather
+both index and cached-library evidence before applying any proposed
+binding. Reject competing source, series or chapter owners, alternative
+paths, and suffixes belonging to another owner. Do not replace an existing
+marker, and verify chapter integrity before writing a new marker.

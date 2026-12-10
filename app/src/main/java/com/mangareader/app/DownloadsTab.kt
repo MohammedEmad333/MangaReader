@@ -235,10 +235,11 @@ internal fun DownloadsTab(
             onOpenQueue = onOpenQueue,
             checkingOffline = checkingOffline,
             previousSnapshot = previousSnapshot,
-            auditEnabled = currentComplete,
+            auditEnabled = load.complete && load.revision == indexRevision,
+            repairEnabled = currentComplete && load.error == null,
             auditingStorage = auditingStorage,
             onAuditStorage = {
-                if (!auditingStorage && currentComplete) scope.launch {
+                if (!auditingStorage && load.complete && load.revision == indexRevision) scope.launch {
                     auditingStorage = true
                     try {
                         storageAudit = withContext(Dispatchers.IO) {
@@ -256,7 +257,7 @@ internal fun DownloadsTab(
             partial = !currentComplete || load.storageUnavailable || load.error != null ||
                 load.unverifiedRecords > 0,
             onCheckOffline = {
-                if (!checkingOffline && !auditingStorage && currentComplete) scope.launch {
+                if (!checkingOffline && !auditingStorage && currentComplete && load.error == null) scope.launch {
                     checkingOffline = true
                     try {
                         repairScan = withContext(Dispatchers.IO) {
