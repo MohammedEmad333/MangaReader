@@ -53,4 +53,72 @@ class DownloadRefreshCoordinatorTest {
             scope.cancel()
         }
     }
+
+    @Test fun sameKeyReusesCompletedResultUntilFreshnessExpires() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            var clock = 1_000L
+            var runs = 0
+            val worker = DownloadRefreshCoordinator<Int, String>(
+                scope, reuseCompletedForMillis = 300_000L,
+                nowMillis = { clock }, canReuse = { it == "done" },
+            )
+            fun request(key: Int) = worker.request(key, "pending") { emit ->
+                runs++
+                emit("done")
+            }
+            val initial = request(1)
+            assertEquals("done", initial.value)
+            clock += 180_000
+            assertSame(initial, request(1))
+            assertEquals(1, runs)
+            clock += 120_000
+            val refreshed = request(1)
+            assertNotSame(initial, refreshed)
+            assertEquals(2, runs)
+            assertNotSame(refreshed, request(2))
+            assertEquals(3, runs)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun failedResultCanBeRetriedWithoutWaitingForExpiry() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val worker = DownloadRefreshCoordinator<Int, String>(
+                scope, reuseCompletedForMillis = 300_000L, canReuse = { it == "done" },
+            )
+            val failed = worker.request(1, "pending") { it("error") }
+            val retried = worker.request(1, "pending") { it("done") }
+            assertNotSame(failed, retried)
+            assertEquals("done", retried.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun returningAfterSeveralMinutesKeepsTheActiveScan() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            var clock = 1_000L
+            val worker = DownloadRefreshCoordinator<Int, String>(
+                scope, reuseCompletedForMillis = 300_000L,
+                nowMillis = { clock }, canReuse = { it == "done" },
+            )
+            val finish = CompletableDeferred<Unit>()
+            val active = worker.request(1, "pending") { emit ->
+                emit("checking")
+                finish.await()
+                emit("done")
+            }
+            clock += 600_000
+            assertSame(active, worker.request(1, "pending") { error("unexpected restart") })
+            assertEquals("checking", active.value)
+            finish.complete(Unit)
+            assertEquals("done", withTimeout(5000) { active.first { it == "done" } })
+        } finally {
+            scope.cancel()
+        }
+    }
 }

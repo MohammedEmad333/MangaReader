@@ -25,6 +25,7 @@ internal data class DownloadsLoadState(
     val unverifiedRecords: Int = 0,
     val previousSnapshot: Boolean = false,
     val revision: Long = -1,
+    val progress: DownloadScanProgress? = null,
 )
 
 /**
@@ -35,8 +36,17 @@ internal data class DownloadsLoadState(
  */
 internal class DownloadRefreshCoordinator<K, V>(
     private val scope: CoroutineScope,
+    private val reuseCompletedForMillis: Long = 0,
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val canReuse: (V) -> Boolean = { false },
 ) {
-    private data class Session<K, V>(val key: K, val state: StateFlow<V>, val job: Job)
+    private class Session<K, V>(
+        val key: K,
+        val state: StateFlow<V>,
+        val job: Job,
+    ) {
+        @Volatile var completedAt: Long? = null
+    }
     private var active: Session<K, V>? = null
     private val scanGate = Mutex()
 
@@ -46,10 +56,19 @@ internal class DownloadRefreshCoordinator<K, V>(
         initial: V,
         operation: suspend (emit: (V) -> Unit) -> Unit,
     ): StateFlow<V> {
-        active?.takeIf { it.key == key && it.job.isActive }?.let { return it.state }
+        active?.takeIf { it.key == key }?.let { existing ->
+            // Foreground reattachment must not restart active work.
+            if (existing.job.isActive) return existing.state
+            val finished = existing.completedAt
+            if (reuseCompletedForMillis > 0 && finished != null &&
+                nowMillis() - finished in 0 until reuseCompletedForMillis &&
+                canReuse(existing.state.value)
+            ) return existing.state
+        }
         active?.job?.cancel()
         val state = MutableStateFlow(initial)
         val readOnly = state.asStateFlow()
+        lateinit var session: Session<K, V>
         val job = scope.launch(start = CoroutineStart.LAZY) {
             scanGate.withLock {
                 coroutineContext.ensureActive()
@@ -57,24 +76,38 @@ internal class DownloadRefreshCoordinator<K, V>(
                     coroutineContext.ensureActive()
                     state.value = value
                 }
+                coroutineContext.ensureActive()
+                session.completedAt = nowMillis()
             }
         }
-        active = Session(key, readOnly, job)
+        session = Session(key, readOnly, job)
+        active = session
         job.start()
         return readOnly
     }
 }
 
 internal object DownloadIndexCoordinator {
-    private data class Request(val storage: DownloadStorageKey, val revision: Long)
+    internal const val REFRESH_INTERVAL_MS = 5 * 60 * 1000L
+
+    private data class Request(
+        val storage: DownloadStorageKey,
+        val revision: Long,
+        val availability: List<DownloadRootAvailability>,
+    )
 
     private val worker = DownloadRefreshCoordinator<Request, DownloadsLoadState>(
         CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        reuseCompletedForMillis = REFRESH_INTERVAL_MS,
+        canReuse = { it.complete && it.error == null && !it.previousSnapshot },
     )
 
     fun request(context: Context): StateFlow<DownloadsLoadState> {
         val app = context.applicationContext
-        val key = Request(DownloadStorageKey.current(app), DownloadIndex.revision())
+        val key = Request(
+            DownloadStorageKey.current(app), DownloadIndex.revision(),
+            observeDownloadRootAvailability(app),
+        )
         val memory = DownloadDisplayCache.peek(key.storage)
         return worker.request(
             key,
@@ -86,6 +119,13 @@ internal object DownloadIndexCoordinator {
             var indexed: List<DownloadedSeries>? = null
             var unavailable = false
             var unverified = 0
+            var presentation = DownloadsLoadState(
+                items = previous, previousSnapshot = previous != null, revision = key.revision,
+            )
+            fun publish(next: DownloadsLoadState) {
+                presentation = next
+                emit(next)
+            }
             val jobContext = coroutineContext
             fun current() {
                 jobContext.ensureActive()
@@ -93,26 +133,36 @@ internal object DownloadIndexCoordinator {
             }
             try {
                 current()
-                emit(DownloadsLoadState(
-                    items = previous, previousSnapshot = previous != null, revision = key.revision,
-                ))
+                publish(presentation.copy(progress = DownloadScanProgress("Preparing local storage")))
                 StorageLocation.invalidate()
                 Downloads.invalidateCompletion(invalidateIndex = false)
-                val scan = DownloadIndexScan(app) { jobContext.ensureActive() }
-                // A cached list already supplies the initial presentation.
-                // Go straight to reconciliation in that case instead of
-                // resolving the entire index twice. A cold start still gets
-                // a separately verified quick list before legacy recovery.
-                if (previous.isNullOrEmpty()) {
-                    indexed = DownloadIndex.listIndexed(app, scan)
-                    current()
-                    unavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app)
-                    unverified = unverifiedDownloadRecordCount(DownloadIndexStorage.readForRecovery(app), indexed)
-                    emit(DownloadsLoadState(
-                        items = indexed,
-                        storageUnavailable = unavailable,
-                        unverifiedRecords = unverified, revision = key.revision,
-                    ))
+                val scan = DownloadIndexScan(
+                    app,
+                    checkpoint = { jobContext.ensureActive() },
+                    reportProgress = { progress -> publish(presentation.copy(progress = progress)) },
+                )
+                // Publish the freshly verified index before legacy recovery,
+                // including on warm starts with a previous display snapshot.
+                val quick = DownloadIndex.listIndexed(app, scan)
+                indexed = quick
+                current()
+                unavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app)
+                unverified = unverifiedDownloadRecordCount(DownloadIndexStorage.readForRecovery(app), quick)
+                val showPrevious = quick.isEmpty() && !previous.isNullOrEmpty()
+                publish(DownloadsLoadState(
+                    items = if (showPrevious) previous else quick,
+                    previousSnapshot = showPrevious,
+                    storageUnavailable = unavailable,
+                    unverifiedRecords = unverified, revision = key.revision,
+                    progress = DownloadScanProgress("Checking older download folders"),
+                ))
+                // First successful quick verification can seed display history.
+                // Do not replace existing nonempty history with a partial result.
+                if (!unavailable && previous.isNullOrEmpty() && quick.isNotEmpty()) {
+                    DownloadDisplayCache.write(
+                        app, DownloadDisplaySnapshot(key.storage, System.currentTimeMillis(), quick),
+                        key.revision,
+                    )
                 }
 
                 coroutineContext.ensureActive()
