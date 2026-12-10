@@ -44,7 +44,7 @@ Verify on a real device with external storage becoming unavailable and returning
 
 From Downloads, select **Storage audit** after the current scan completes.
 Compare observed total bytes with indexed-and-complete bytes. The report
-lists all observed candidate folders and other files by category, path,
+lists observed totals per root and all candidate folders and other files by category, path,
 file count, size and reason. Unreadable or absent roots and skipped paths
 mean that totals can be partial. It is a local snapshot, not a deletion
 or download plan. **Rescan identities** reopens metadata recovery without

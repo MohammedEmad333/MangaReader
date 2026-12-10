@@ -23,6 +23,8 @@ internal class DownloadIndexScan(
         val modified: Long,
         val markerModified: Long,
         val markerBytes: Long,
+        val identityModified: Long,
+        val identityBytes: Long,
     )
 
     private val paths = mutableMapOf<String, File>()
@@ -35,7 +37,11 @@ internal class DownloadIndexScan(
 
     private fun evidence(dir: File): Evidence {
         val marker = File(dir, ".complete")
-        return Evidence(dir.absolutePath, dir.lastModified(), marker.lastModified(), marker.length())
+        val identity = File(dir, ".chapterid")
+        return Evidence(
+            dir.absolutePath, dir.lastModified(), marker.lastModified(), marker.length(),
+            identity.lastModified(), identity.length(),
+        )
     }
 
     fun isComplete(id: String): Boolean {
@@ -51,9 +57,8 @@ internal class DownloadIndexScan(
 
     fun pathsChanged() {
         paths.clear()
-        // A repaired marker can change the reported number of metadata bytes.
-        // Integrity evidence remains local to this refresh.
-        sizes.clear()
+        // Both caches are keyed by the current directory and marker metadata.
+        // If reconciliation changes a marker, its evidence key changes too.
     }
 
     fun restart() {

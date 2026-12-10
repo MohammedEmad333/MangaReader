@@ -21,7 +21,13 @@ internal data class DownloadAuditFolder(
     val files: Int,
     val detail: String,
 )
-internal data class DownloadAuditRootResult(val path: String, val accessible: Boolean)
+internal data class DownloadAuditRootResult(
+    val path: String,
+    val accessible: Boolean,
+    val bytes: Long = 0,
+    val files: Int = 0,
+    val alreadyIncluded: Boolean = false,
+)
 
 internal data class DownloadStorageAudit(
     val roots: List<DownloadAuditRootResult>,
@@ -65,7 +71,10 @@ internal fun auditDownloadStorage(
     val rootResults = mutableListOf<DownloadAuditRootResult>()
     val visited = mutableSetOf<String>()
     val canonicalRoots = roots.mapNotNull { root ->
-        runCatching { root.copy(directory = root.directory.canonicalFile) }.getOrNull()
+        runCatching { root.copy(directory = root.directory.canonicalFile) }.getOrElse {
+            rootResults += DownloadAuditRootResult(root.directory.absolutePath, false)
+            null
+        }
     }.distinctBy { it.directory.path }.sortedBy { it.directory.path.length }
 
     fun plain(file: File): Boolean = runCatching {
@@ -135,8 +144,19 @@ internal fun auditDownloadStorage(
     for (root in canonicalRoots) {
         val directory = root.directory
         val readable = directory.isDirectory && directory.listFiles() != null
-        rootResults += DownloadAuditRootResult(directory.path, readable)
-        if (readable && directory.path !in visited) walk(root, directory, 0)
+        val included = directory.path in visited
+        val beforeObservations = observations.size
+        val beforeOther = other.size
+        if (readable && !included) walk(root, directory, 0)
+        val chapterRows = observations.subList(beforeObservations, observations.size)
+        val otherRows = other.subList(beforeOther, other.size)
+        rootResults += DownloadAuditRootResult(
+            path = directory.path,
+            accessible = readable,
+            bytes = chapterRows.sumOf { it.measure.bytes } + otherRows.sumOf { it.bytes },
+            files = chapterRows.sumOf { it.measure.files } + otherRows.sumOf { it.files },
+            alreadyIncluded = included,
+        )
     }
 
     val byPath = bindings.groupBy {

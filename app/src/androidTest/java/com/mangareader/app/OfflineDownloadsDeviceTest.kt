@@ -90,6 +90,23 @@ class OfflineDownloadsDeviceTest {
             assertEquals(records.map { it.chapterId }.toSet(),
                 visible.chapters.map { it.chapterId }.toSet())
 
+            // The inventory must count both indexed roots and a complete
+            // physical folder that lacks a verified index binding.
+            val orphan = File(selectedRoot, "$prefix/unlinked/Chapter")
+            assertTrue(orphan.mkdirs())
+            File(orphan, "0000").writeBytes(byteArrayOf(1, 2, 3))
+            File(orphan, ".complete").writeText("1")
+            File(orphan, ".chapterid").writeText("$prefix-unlinked")
+            val audit = scanStoredDownloadStorage(context)
+            val indexedPaths = folders.map { it.canonicalPath }.toSet()
+            assertEquals(2, audit.folders.count {
+                it.path in indexedPaths && it.kind == DownloadAuditKind.INDEXED_COMPLETE
+            })
+            val unlinked = audit.folders.single { it.path == orphan.canonicalPath }
+            assertEquals(DownloadAuditKind.COMPLETE_UNLINKED, unlinked.kind)
+            assertTrue(File(orphan, "0000").isFile)
+            assertEquals(before + records, DownloadIndexStorage.read(context))
+
             // Simulate losing access to one chapter, then restoring the folder.
             val external = folders.first()
             val hidden = File(external.parentFile, "temporarily-unavailable")

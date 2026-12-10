@@ -15,18 +15,22 @@ class DownloadIndexScanTest {
             val second = File(base, "second").apply { mkdirs() }
             var directory = first
             var calls = 0
+            var measurements = 0
             fun scan() = DownloadIndexScan(
                 directoryFor = { directory },
                 verifyDirectory = { calls++; it == first },
-                measureDirectory = { 10 },
+                measureDirectory = { measurements++; 10 },
             )
             val one = scan()
             assertTrue(one.isComplete("id"))
             assertTrue(one.isComplete("id"))
             assertEquals(1, calls)
+            assertEquals(10L, one.sizeOf("id"))
             one.pathsChanged()
             assertTrue(one.isComplete("id"))
             assertEquals(1, calls)
+            assertEquals(10L, one.sizeOf("id"))
+            assertEquals(1, measurements)
             directory = second
             one.pathsChanged()
             assertFalse(one.isComplete("id"))

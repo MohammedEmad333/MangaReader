@@ -42,6 +42,8 @@ class DownloadStorageAuditTest {
             assertEquals(1, result.unmatchedRecords)
             assertEquals(before.size, result.totalFiles)
             assertEquals(before.values.sumOf { it.size.toLong() }, result.totalBytes)
+            assertEquals(result.totalBytes, result.roots.single().bytes)
+            assertEquals(result.totalFiles, result.roots.single().files)
             assertEquals(before, root.walkTopDown().filter { it.isFile }
                 .associate { it.relativeTo(root).path to it.readBytes().toList() })
         } finally {

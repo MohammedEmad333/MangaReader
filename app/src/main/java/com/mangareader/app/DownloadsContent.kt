@@ -94,7 +94,7 @@ internal fun DownloadsHeader(
             }
             OutlinedButton(
                 onClick = onCheckOffline,
-                enabled = !checkingOffline,
+                enabled = auditEnabled && !auditingStorage && !checkingOffline,
             ) {
                 Text(if (checkingOffline) "Checking offline chapters…" else "Check offline chapters")
             }

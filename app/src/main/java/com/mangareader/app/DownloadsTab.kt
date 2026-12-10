@@ -323,7 +323,7 @@ internal fun DownloadsTab(
             partial = !load.complete || load.storageUnavailable || load.error != null ||
                 load.unverifiedRecords > 0,
             onCheckOffline = {
-                if (!checkingOffline) scope.launch {
+                if (!checkingOffline && !auditingStorage && load.complete) scope.launch {
                     checkingOffline = true
                     try {
                         repairScan = withContext(Dispatchers.IO) {
@@ -362,12 +362,15 @@ internal fun DownloadsTab(
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                TextButton(onClick = {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { DownloadIndex.forgetRecovery(context) }
-                        localTick++
-                    }
-                }) { Text("Retry") }
+                TextButton(
+                    enabled = !auditingStorage && !checkingOffline,
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { DownloadIndex.forgetRecovery(context) }
+                            localTick++
+                        }
+                    },
+                ) { Text("Retry") }
             }
         }
         if (loaded != null && !load.complete && series.isNotEmpty()) {

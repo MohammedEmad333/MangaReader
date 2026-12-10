@@ -49,7 +49,11 @@ internal fun DownloadStorageAuditDialog(
                 }
                 items(audit.roots) { root ->
                     Text(
-                        "${if (root.accessible) "Read" else "Not present or inaccessible"}: ${root.path}",
+                        when {
+                            !root.accessible -> "Not present or inaccessible: ${root.path}"
+                            root.alreadyIncluded -> "Already counted: ${root.path}"
+                            else -> "${formatBytes(root.bytes)} · ${root.files} files: ${root.path}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
