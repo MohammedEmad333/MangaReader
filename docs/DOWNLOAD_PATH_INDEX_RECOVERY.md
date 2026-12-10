@@ -39,3 +39,40 @@ hash directories now skips occupied destinations and never migrates
 already-filed readable-tree chapters solely because the active root changed.
 Cross-volume reorganisation verifies a staged copy before removing its source.
 Verify on a real device with external storage becoming unavailable and returning.
+
+## Physical storage inventory and performance
+
+From Downloads, select **Storage audit** after the current scan completes.
+Compare observed total bytes with indexed-and-complete bytes. The report
+lists observed totals per root and all candidate folders and other files by category, path,
+file count, size and reason. Unreadable or absent roots and skipped paths
+mean that totals can be partial. It is a local snapshot, not a deletion
+or download plan. **Rescan identities** reopens metadata recovery without
+queueing network downloads. Exact cached chapter IDs are considered when
+the chapter marker is known but ownership is missing; conflicting cached
+owners are not guessed. Legacy hash lookups are restricted to observed names.
+
+Normal refreshes reuse verification and size measurements within a single
+scan. The coordinator shares an active refresh and fences obsolete results
+when downloads or the selected storage change. A disposable, atomic
+display snapshot can be restored from cacheDir after a restart, subject to
+the storage key and 24-hour expiry. Stale entries are explicitly labeled
+and cannot authorize opening or deleting chapters. Explicit integrity
+verification remains independent. See
+[ADR 0007](adr/0007-download-storage-inventory.md). Test with a large real
+library, permission changes, duplicate folders, and missing identities.
+
+The refresh-local inspection uses a shared listing for integrity and byte
+accounting. A nonempty persisted display snapshot skips the separate initial
+index pass while reconciliation runs. A new refresh checks chapter contents
+again; no page-header result is persisted across refreshes. The
+`LargeDownloadIndexScanTest` fixture exercises 20,000 small synthetic page
+files and checks operation counts, missing/invalid pages and inventory totals.
+Its CI runtime is not a prediction of Android external-storage latency.
+
+An unreadable identity index no longer prevents a physical storage audit;
+its ownership summary is explicitly unavailable, and no recovery write
+is offered from that report. Unmarked legacy recovery gathers competing
+metadata candidates before binding a folder; an ambiguous owner, a
+conflicting path, an incompatible owner-derived suffix, or an existing
+marker blocks automatic reassignment.

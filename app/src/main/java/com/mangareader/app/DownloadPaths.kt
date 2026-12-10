@@ -249,114 +249,106 @@ internal object DownloadPaths {
     )
 
     /**
-     * Repairs readable downloads created before [.chapterid] existed using the
-     * old download index. This also covers downloaded series no longer in the
-     * Library, as long as downloads_index.json survived.
+     * Collect all local identity evidence before attempting to bind unmarked
+     * directories. The index and library must agree; neither gets to claim a
+     * same-named folder simply because its pass ran first.
      */
     @Synchronized
-    fun recoverUnmarkedFromIndex(
+    fun recoverUnmarkedFromMetadata(
         context: Context,
         downloadsRoot: File,
         records: List<DownloadIndexRecord>,
-    ): Int = recoverUnmarked(
-        context = context,
-        downloadsRoot = downloadsRoot,
-        candidates = records.map { record ->
-            RecoveryCandidate(
-                sourceId = record.sourceId,
-                seriesId = record.seriesId,
-                seriesTitle = record.title,
-                chapterId = record.chapterId,
-                chapterName = record.chapterName,
-            )
-        },
-    )
-
-    /**
-     * Library fallback for folders whose old download-index record is gone.
-     * The chapter cache supplies ids while the readable tree supplies the path.
-     */
-    @Synchronized
-    fun recoverUnmarkedFromLibrary(context: Context, downloadsRoot: File): Int {
-        // Most current readable folders already carry their identity marker.
-        // Avoid touching every library chapter cache in that common case.
+        ensureCurrent: () -> Unit,
+    ): Int {
+        load(context)
         if (!hasUnmarkedCompleteDownloadFolders(downloadsRoot)) return 0
         val candidates = buildList {
+            records.forEach { record ->
+                add(RecoveryCandidate(
+                    record.sourceId, record.seriesId, record.title,
+                    record.chapterId, record.chapterName,
+                ))
+            }
             Library.list(context).forEach { entry ->
+                ensureCurrent()
                 ChapterCache.load(context, entry.sourceId, entry.seriesId).forEach { chapter ->
-                    add(
-                        RecoveryCandidate(
-                            sourceId = entry.sourceId,
-                            seriesId = entry.seriesId,
-                            seriesTitle = entry.title,
-                            chapterId = chapter.id,
-                            chapterName = chapter.name,
-                        )
-                    )
+                    add(RecoveryCandidate(
+                        entry.sourceId, entry.seriesId, entry.title, chapter.id, chapter.name,
+                    ))
                 }
             }
         }
-        return recoverUnmarked(context, downloadsRoot, candidates)
-    }
-
-    /**
-     * Reconnects only unambiguous Source/Series/Chapter folder matches. A match
-     * gets written to download_paths.json and receives .chapterid immediately,
-     * so this expensive repair is self-healing and future scans are direct.
-     */
-    private fun recoverUnmarked(
-        context: Context,
-        downloadsRoot: File,
-        candidates: List<RecoveryCandidate>,
-    ): Int {
-        load(context)
-        if (!downloadsRoot.isDirectory || candidates.isEmpty()) return 0
-        val unresolved = candidates.filterNot { chapters.containsKey(it.chapterId) }
-        if (unresolved.isEmpty()) return 0
-
-        val sourceDirs = downloadsRoot.listFiles()?.filter { it.isDirectory }.orEmpty()
-        if (sourceDirs.isEmpty()) return 0
+        if (candidates.isEmpty()) return 0
+        val sourceDirs = downloadsRoot.listFiles().orEmpty().filter { it.isDirectory }
         val sourceNames = SourceNames.all(context)
-        var recovered = 0
+        val proposals = mutableListOf<LegacyRecoveryBinding>()
+        val occupiedPaths = chapters.values.toSet()
 
-        unresolved
-            .filter { it.sourceId.isNotBlank() && it.seriesId.isNotBlank() && it.chapterId.isNotBlank() }
-            .groupBy { it.sourceId to it.seriesId }
-            .forEach { (seriesKey, seriesCandidates) ->
-                val first = seriesCandidates.first()
-                val sourceDesired = buildSet {
-                    add(clean(first.sourceId, first.sourceId))
-                    sourceNames[first.sourceId]
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { add(clean(it, first.sourceId)) }
-                }
-                val sourceDir = uniqueMatchingDir(sourceDirs, sourceDesired) ?: return@forEach
+        // Match the actual generated suffix for this owner, never another
+        // owner's six-digit suffix. Do not overwrite pre-existing maps.
+        candidates.filter {
+            it.sourceId.isNotBlank() && it.seriesId.isNotBlank() && it.chapterId.isNotBlank()
+        }.distinct().groupBy { it.sourceId to it.seriesId }.forEach { (seriesKey, group) ->
+            ensureCurrent()
+            val owner = "${seriesKey.first}|${seriesKey.second}"
+            val sourceNamesForOwner = buildSet {
+                add(clean(seriesKey.first, seriesKey.first))
+                sourceNames[seriesKey.first]?.takeIf { it.isNotBlank() }
+                    ?.let { add(clean(it, seriesKey.first)) }
+            }
+            val sourceDir = uniqueMatchingDir(
+                sourceDirs, sourceNamesForOwner, seriesKey.first, sources[seriesKey.first],
+            ) ?: return@forEach
+            if (sources.any { (id, folder) -> id != seriesKey.first && folder == sourceDir.name }) return@forEach
+            val seriesDirs = sourceDir.listFiles().orEmpty().filter { it.isDirectory }
+            group.groupBy { it.seriesTitle }.forEach seriesLoop@ { (title, chaptersForTitle) ->
                 val seriesDir = uniqueMatchingDir(
-                    sourceDir.listFiles()?.filter { it.isDirectory }.orEmpty(),
-                    setOf(clean(first.seriesTitle, "Unknown series")),
-                ) ?: return@forEach
-                val chapterDirs = seriesDir.listFiles()?.filter { it.isDirectory }.orEmpty()
-
-                seriesCandidates.forEach chapterLoop@ { candidate ->
-                    if (chapters.containsKey(candidate.chapterId)) return@chapterLoop
+                    seriesDirs, setOf(clean(title, "Unknown series")), owner, series[owner],
+                ) ?: return@seriesLoop
+                if (series.any { (key, folder) ->
+                    key != owner && key.startsWith("${seriesKey.first}|") && folder == seriesDir.name
+                }) return@seriesLoop
+                val chapterDirs = seriesDir.listFiles().orEmpty().filter { it.isDirectory }
+                chaptersForTitle.forEach chapterLoop@ { candidate ->
                     val chapterDir = uniqueMatchingDir(
-                        chapterDirs,
-                        setOf(clean(candidate.chapterName, "Chapter")),
+                        chapterDirs, setOf(clean(candidate.chapterName, "Chapter")), candidate.chapterId, null,
                     ) ?: return@chapterLoop
+                    val path = "${sourceDir.name}/${seriesDir.name}/${chapterDir.name}"
+                    if (!isSafeStoredChapterPath(path)) return@chapterLoop
+                    if (path in occupiedPaths || chapters.containsKey(candidate.chapterId)) return@chapterLoop
                     if (!File(chapterDir, ".complete").isFile) return@chapterLoop
-                    val marker = File(chapterDir, ID_MARKER)
-                    if (marker.exists() && runCatching { marker.readText().trim() }
-                            .getOrNull() != candidate.chapterId) return@chapterLoop
-
-                    chapters[candidate.chapterId] =
-                        "${sourceDir.name}/${seriesDir.name}/${chapterDir.name}"
-                    sources[candidate.sourceId] = sourceDir.name
-                    series["${seriesKey.first}|${seriesKey.second}"] = seriesDir.name
-                    runCatching { File(chapterDir, ID_MARKER).writeText(candidate.chapterId) }
-                    recovered++
+                    // A present marker (even if blank or damaged) is evidence
+                    // requiring separate review. Never overwrite it by name.
+                    if (File(chapterDir, ID_MARKER).exists()) return@chapterLoop
+                    proposals += LegacyRecoveryBinding(candidate.sourceId, candidate.seriesId, candidate.chapterId, path)
                 }
             }
-
+        }
+        // A folder may match multiple records, and a record may match multiple
+        // paths. Check the source, series and chapter relationships together.
+        val valid = uniqueLegacyRecoveryBindings(proposals)
+        var recovered = 0
+        for (binding in valid) {
+            ensureCurrent()
+            val directory = File(downloadsRoot, binding.path)
+            val marker = File(directory, ID_MARKER)
+            if (!inspectOfflineChapter(directory).isComplete) continue
+            ensureCurrent()
+            val written = runCatching {
+                // Reserve a new marker without replacing any existing file.
+                if (!marker.createNewFile()) false
+                else {
+                    marker.writeText(binding.chapterId)
+                    true
+                }
+            }.getOrDefault(false)
+            if (!written) continue
+            val parts = binding.path.split('/')
+            chapters[binding.chapterId] = binding.path
+            sources[binding.sourceId] = parts[0]
+            series["${binding.sourceId}|${binding.seriesId}"] = parts[1]
+            recovered++
+        }
         if (recovered > 0) save(context)
         return recovered
     }
@@ -364,19 +356,16 @@ internal object DownloadPaths {
     private fun uniqueMatchingDir(
         dirs: List<File>,
         desiredNames: Set<String>,
+        ownerId: String,
+        assignedName: String?,
     ): File? {
         val matches = dirs.filter { dir ->
-            desiredNames.any { desired ->
-                dir.name == desired || stableSuffixedName(dir.name, desired)
+            if (assignedName != null) dir.name == assignedName
+            else desiredNames.any { desired ->
+                legacyDownloadFolderMatches(dir.name, desired, ownerId)
             }
         }
         return matches.singleOrNull()
-    }
-
-    private fun stableSuffixedName(actual: String, desired: String): Boolean {
-        if (!actual.startsWith("$desired (") || !actual.endsWith(")")) return false
-        val suffix = actual.removePrefix("$desired (").removeSuffix(")")
-        return suffix.length == 6 && suffix.all { it in '0'..'9' || it in 'a'..'f' }
     }
     // ---------- naming ----------
 

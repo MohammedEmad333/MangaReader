@@ -72,10 +72,10 @@ object Downloads {
         DownloadIndex.invalidate()
     }
 
-    fun invalidateCompletion() {
+    fun invalidateCompletion(invalidateIndex: Boolean = true) {
         completion.clear()
         sizes.clear()
-        DownloadIndex.invalidate()
+        if (invalidateIndex) DownloadIndex.invalidate()
     }
 
     fun isComplete(context: Context, chapterId: String): Boolean {
@@ -93,6 +93,7 @@ object Downloads {
         forget(chapterId)
         runCatching { File(dir, MARKER).writeText(pageCount.toString()) }
         runCatching { File(dir, DownloadPaths.ID_MARKER).writeText(chapterId) }
+        forget(chapterId)
     }
 
     fun pages(context: Context, chapterId: String): List<File> {
@@ -113,6 +114,8 @@ object Downloads {
         pruneEmptyParents(context, dir)
         DownloadPaths.forget(context, storedId)
         DownloadAliases.forget(context, chapterId)
+        forget(chapterId)
+        if (storedId != chapterId) forget(storedId)
     }
 
     /**
@@ -160,6 +163,7 @@ object Downloads {
 
         DownloadPaths.forgetMany(context, targets.map { it.storedId })
         DownloadAliases.forgetMany(context, targets.map { it.publicId })
+        invalidateCompletion()
     }
 
     private fun pruneEmptyParents(context: Context, from: File) {
@@ -182,6 +186,7 @@ object Downloads {
         roots(context).forEach { runCatching { it.deleteRecursively() } }
         DownloadPaths.clear(context)
         DownloadAliases.clear(context)
+        invalidateCompletion()
     }
 
     private fun roots(context: Context): List<File> =
@@ -275,12 +280,20 @@ internal data class OfflineChapterIntegrity(
     val isComplete: Boolean,
 )
 
-internal fun inspectOfflineChapter(dir: File): OfflineChapterIntegrity {
+internal fun inspectOfflineChapter(dir: File): OfflineChapterIntegrity =
+    inspectOfflineChapterEntries(dir, dir.listFiles().orEmpty(), ::isUsableReaderPage)
+
+/** One listing can serve both integrity checking and index size accounting. */
+internal fun inspectOfflineChapterEntries(
+    dir: File,
+    children: Array<out File>,
+    verifyPage: (File) -> Boolean,
+): OfflineChapterIntegrity {
     val marker = File(dir, ".complete")
     val expected = marker.takeIf { it.isFile }?.let {
         runCatching { it.readText().trim().toIntOrNull() }.getOrNull()
     }?.takeIf { it in 1..2000 }
-    val files = dir.listFiles().orEmpty().filter { file ->
+    val files = children.filter { file ->
         isStoredChapterPage(file) || isIndexedUnreadableChapterPage(file)
     }
     val indexed = files.mapNotNull { file ->
@@ -290,7 +303,7 @@ internal fun inspectOfflineChapter(dir: File): OfflineChapterIntegrity {
         (0 until expected).filter { indexed[it].isNullOrEmpty() }
     val invalid = indexed.entries.filter { (number, entries) ->
         (expected != null && number !in 0 until expected) ||
-            entries.size != 1 || entries.any { !isUsableReaderPage(it) }
+            entries.size != 1 || entries.any { !verifyPage(it) }
     }.map { it.key }.sorted()
     return OfflineChapterIntegrity(
         expectedPages = expected,

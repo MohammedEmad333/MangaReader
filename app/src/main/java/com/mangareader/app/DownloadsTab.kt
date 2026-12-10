@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +56,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -138,15 +140,6 @@ internal fun filterAndSortDownloads(
     return if (descending) sorted.asReversed() else sorted
 }
 
-/** The verified local view remains usable while legacy recovery runs. */
-private data class DownloadsLoadState(
-    val items: List<DownloadedSeries>? = null,
-    val complete: Boolean = false,
-    val error: String? = null,
-    val storageUnavailable: Boolean = false,
-    val unverifiedRecords: Int = 0,
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DownloadsTab(
@@ -160,16 +153,11 @@ internal fun DownloadsTab(
     val marks = rememberEntryMarks(libraryTick)
 
     var localTick by remember { mutableIntStateOf(0) }
-    var refreshing by remember { mutableStateOf(false) }
     val initialView = remember { DownloadsViewPrefs.load(context) }
     var searchQuery by rememberSaveable { mutableStateOf(initialView.query) }
     var sortModeName by rememberSaveable { mutableStateOf(initialView.sortMode.name) }
     var sortDescending by rememberSaveable { mutableStateOf(initialView.descending) }
     var mediaFilterName by rememberSaveable { mutableStateOf(initialView.mediaFilter.name) }
-
-    LaunchedEffect(refreshing) {
-        if (refreshing) refreshing = false
-    }
 
     // Recheck storage when returning from Android's permission screen.
     val activity = context as? ComponentActivity
@@ -179,6 +167,7 @@ internal fun DownloadsTab(
             if (event == Lifecycle.Event.ON_PAUSE) backgrounded = true
             if (event == Lifecycle.Event.ON_RESUME && backgrounded) {
                 backgrounded = false
+                DownloadIndex.invalidate()
                 localTick++
             }
         }
@@ -186,66 +175,17 @@ internal fun DownloadsTab(
         onDispose { activity?.lifecycle?.removeObserver(observer) }
     }
 
-    val revision = downloadTick + localTick
+    val indexRevision by DownloadIndex.changes.collectAsState()
+    val revision = Triple(downloadTick, localTick, indexRevision)
     val load by produceState(DownloadsLoadState(), revision) {
         val app = context.applicationContext
-        // The selected SD card may have returned since an earlier access
-        // failure. Re-resolve its location before reading any saved chapters.
-        var indexed: List<DownloadedSeries>? = null
-        var unavailable = false
-        var unverifiedRecords = 0
-        value = DownloadsLoadState()
-        try {
-            val snapshot = withContext(Dispatchers.IO) {
-                StorageLocation.invalidate()
-                Downloads.invalidateCompletion()
-                val items = DownloadIndex.listIndexed(app)
-                Triple(
-                    items,
-                    StorageLocation.chosen(app) != null && !StorageLocation.active(app),
-                    unverifiedDownloadRecordCount(DownloadIndexStorage.read(app), items),
-                )
-            }
-            indexed = snapshot.first
-            unavailable = snapshot.second
-            unverifiedRecords = snapshot.third
-            value = DownloadsLoadState(
-                items = indexed, storageUnavailable = unavailable,
-                unverifiedRecords = unverifiedRecords,
-            )
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            // Legacy recovery may still reconstruct a missing local index.
-        }
-        try {
-            val recovered = withContext(Dispatchers.IO) {
-                val items = DownloadIndex.list(app)
-                Triple(
-                    items,
-                    StorageLocation.chosen(app) != null && !StorageLocation.active(app),
-                    unverifiedDownloadRecordCount(DownloadIndexStorage.read(app), items),
-                )
-            }
-            value = DownloadsLoadState(
-                items = recovered.first, complete = true,
-                storageUnavailable = recovered.second,
-                unverifiedRecords = recovered.third,
-            )
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            value = DownloadsLoadState(
-                items = indexed, complete = true, storageUnavailable = unavailable,
-                unverifiedRecords = unverifiedRecords,
-                error = if (indexed == null) {
-                    "Could not read the download folder. Check storage access and retry."
-                } else {
-                    "Older folders could not be checked. Saved downloads remain available."
-                },
-            )
-        }
+        val refresh = withContext(Dispatchers.IO) { DownloadIndexCoordinator.request(app) }
+        refresh.collect { value = it }
     }
+    // Old flow values can survive for a composition while a new request starts.
+    // Never authorize row actions from that value.
+    val previousSnapshot = load.previousSnapshot || load.revision != indexRevision
+    val currentComplete = load.complete && !previousSnapshot
     // UI timer is independent from potentially blocking disk IO.
     val scanSlow by produceState(false, revision) {
         value = false
@@ -277,6 +217,8 @@ internal fun DownloadsTab(
     var confirmDelete by remember { mutableStateOf<DownloadedSeries?>(null) }
     var repairScan by remember { mutableStateOf<OfflineRepairScan?>(null) }
     var checkingOffline by remember { mutableStateOf(false) }
+    var auditingStorage by remember { mutableStateOf(false) }
+    var storageAudit by remember { mutableStateOf<DownloadStorageAudit?>(null) }
     var repairMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -292,10 +234,30 @@ internal fun DownloadsTab(
             failedCount = failedCount,
             onOpenQueue = onOpenQueue,
             checkingOffline = checkingOffline,
-            partial = !load.complete || load.storageUnavailable || load.error != null ||
+            previousSnapshot = previousSnapshot,
+            auditEnabled = load.complete && load.revision == indexRevision,
+            repairEnabled = currentComplete && load.error == null,
+            auditingStorage = auditingStorage,
+            onAuditStorage = {
+                if (!auditingStorage && load.complete && load.revision == indexRevision) scope.launch {
+                    auditingStorage = true
+                    try {
+                        storageAudit = withContext(Dispatchers.IO) {
+                            scanStoredDownloadStorage(context)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        repairMessage = "Storage audit failed. No saved files were changed."
+                    } finally {
+                        auditingStorage = false
+                    }
+                }
+            },
+            partial = !currentComplete || load.storageUnavailable || load.error != null ||
                 load.unverifiedRecords > 0,
             onCheckOffline = {
-                if (!checkingOffline) scope.launch {
+                if (!checkingOffline && !auditingStorage && currentComplete && load.error == null) scope.launch {
                     checkingOffline = true
                     try {
                         repairScan = withContext(Dispatchers.IO) {
@@ -319,7 +281,7 @@ internal fun DownloadsTab(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        val loadWarning = load.error ?: if (scanSlow && !load.complete) {
+        val loadWarning = load.error ?: if (scanSlow && !currentComplete) {
             "Reading local download folders is taking longer than expected."
         } else if (load.storageUnavailable || load.unverifiedRecords > 0) {
             "Recheck storage access and saved chapters."
@@ -334,17 +296,25 @@ internal fun DownloadsTab(
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                TextButton(onClick = {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { DownloadIndex.forgetRecovery(context) }
-                        localTick++
-                    }
-                }) { Text("Retry") }
+                TextButton(
+                    enabled = !auditingStorage && !checkingOffline,
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { DownloadIndex.forgetRecovery(context) }
+                            localTick++
+                        }
+                    },
+                ) { Text("Retry") }
             }
         }
-        if (loaded != null && !load.complete && series.isNotEmpty()) {
+        if (loaded != null && (!currentComplete || previousSnapshot) && series.isNotEmpty()) {
             Text(
-                "Showing verified saved chapters while checking older folders…",
+                if (previousSnapshot) {
+                    if (load.error != null) "Previous list only. Retry to verify storage."
+                    else "Last verified list. Checking storage before enabling these entries…"
+                } else {
+                    "Showing verified saved chapters while checking older folders…"
+                },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -382,7 +352,7 @@ internal fun DownloadsTab(
             )
         }
 
-        if (loaded == null || (loaded.isEmpty() && !load.complete)) {
+        if (loaded == null || (loaded.isEmpty() && !currentComplete)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -408,11 +378,12 @@ internal fun DownloadsTab(
                 )
             }
         } else PullToRefreshBox(
-            isRefreshing = refreshing,
+            isRefreshing = !currentComplete && load.error == null,
             onRefresh = {
-                refreshing = true
-                Downloads.invalidateCompletion()
-                localTick++
+                if (!auditingStorage && !checkingOffline) {
+                    DownloadIndex.invalidate()
+                    localTick++
+                }
             },
             modifier = Modifier.fillMaxSize()
         ) {
@@ -436,7 +407,7 @@ internal fun DownloadsTab(
                 } else LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     items(
                         visibleSeries,
-                        key = { it.seriesId },
+                        key = { "${it.sourceId.length}:${it.sourceId}${it.seriesId}" },
                         contentType = { "downloaded-series" },
                     ) { entry ->
                         DownloadsSeriesRow(
@@ -444,8 +415,12 @@ internal fun DownloadsTab(
                             dim = marks.dim(entry.seriesId),
                             badgeLocal = marks.badgeLocal && entry.sourceId.isLocalSourceId(),
                             unread = marks.unreadOf(entry.seriesId),
-                            onOpen = { onOpen(entry) },
-                            onDelete = { confirmDelete = entry },
+                            enabled = !previousSnapshot,
+                            deleteEnabled = currentComplete && !auditingStorage && !checkingOffline && load.error == null,
+                            onOpen = { if (!previousSnapshot) onOpen(entry) },
+                            onDelete = {
+                                if (currentComplete && !auditingStorage && !checkingOffline && load.error == null) confirmDelete = entry
+                            },
                         )
                     }
                 }
@@ -455,6 +430,20 @@ internal fun DownloadsTab(
                 )
             }
         }
+    }
+
+    storageAudit?.let { audit ->
+        DownloadStorageAuditDialog(
+            audit = audit,
+            onDismiss = { storageAudit = null },
+            onRecover = {
+                storageAudit = null
+                scope.launch {
+                    withContext(Dispatchers.IO) { DownloadIndex.forgetRecovery(context) }
+                    localTick++
+                }
+            },
+        )
     }
 
     val scan = repairScan
@@ -527,8 +516,10 @@ internal fun DownloadsTab(
         entry = confirmDelete,
         onDismiss = { confirmDelete = null },
         onConfirm = { entry ->
-            DownloadIndex.deleteSeries(context, entry)
-            localTick++
+            if (currentComplete && !auditingStorage && !checkingOffline && load.error == null) {
+                DownloadIndex.deleteSeries(context, entry)
+                localTick++
+            }
             confirmDelete = null
         },
     )

@@ -38,3 +38,9 @@ narrower meaning here than in general use, the Yomu meaning is given.
 | **Download index record** | Durable source, series and chapter identity in `downloads_index.json`; a retained record does not prove its pages are currently readable. |
 | **Verified offline chapter** | A chapter whose local page files and completion marker pass the integrity check. Only verified chapters are presented as available offline. |
 | **Storage fallback** | App-internal storage used when a selected download folder cannot be opened for writing. Known saved paths in either root can still be checked for reading. |
+| **Download storage audit** | On-demand physical inventory of known download roots, categorized by verified index binding, unlinked complete folders, incomplete/invalid folders, conflicts, and other or unreadable files. |
+| **Unlinked complete folder** | A chapter-shaped directory that passes local integrity checks but has no unambiguous resolved source/series/chapter index binding. It is not automatically offered as a playable chapter. |
+| **Refresh-local verification evidence** | Temporary results shared only within one Downloads refresh, never a persistent authorization to read or delete files. |
+| **Download display snapshot** | Disposable, versioned cache of a previously verified list for immediate presentation, scoped to the configured storage and permission. Never authorizes reading or deletion. |
+| **Index revision** | In-process mutation counter that prevents a refresh from publishing an actionable result after downloads or configured storage change. |
+| **Single-flight refresh** | Concurrent requests for the same storage key and index revision share one active scan; replacement scans serialize behind outstanding filesystem work. |

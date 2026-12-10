@@ -1,6 +1,9 @@
 package com.mangareader.app
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /** One downloaded chapter, as shown under its series. */
 data class DownloadedChapter(
@@ -43,6 +46,23 @@ data class DownloadedSeries(
  */
 object DownloadIndex {
 
+    private val revisionFlow = MutableStateFlow(0L)
+    internal val changes = revisionFlow.asStateFlow()
+    internal fun revision(): Long = revisionFlow.value
+    private val reconcileLock = Any()
+
+    private data class CachedIndex(
+        val revision: Long,
+        val storage: DownloadStorageKey,
+        val series: List<DownloadedSeries>,
+    )
+
+    private data class CachedSeriesIds(
+        val revision: Long,
+        val storage: DownloadStorageKey,
+        val ids: Set<String>,
+    )
+
     // ---------- writing ----------
 
     /**
@@ -74,6 +94,8 @@ object DownloadIndex {
         DownloadIndexStorage.update(context) { current ->
             current.filterNot { it.chapterId == item.chapterId } + record
         }
+        // A scan begun during the write must not publish the older record set.
+        invalidate()
     }
 
     // ---------- reading ----------
@@ -87,7 +109,7 @@ object DownloadIndex {
      * whole lot ran again every time the tab was opened.
      */
     @Volatile
-    private var cached: List<DownloadedSeries>? = null
+    private var cached: CachedIndex? = null
 
     /**
      * The answer to [seriesIds], cached separately.
@@ -99,21 +121,24 @@ object DownloadIndex {
      * process. Both are dropped together by [invalidate].
      */
     @Volatile
-    private var cachedIds: Set<String>? = null
+    private var cachedIds: CachedSeriesIds? = null
 
     fun invalidate() {
         cached = null
         cachedIds = null
+        revisionFlow.update { it + 1 }
     }
 
     /** Quickly display locally verified records without legacy recovery. */
-    fun listIndexed(context: Context): List<DownloadedSeries> {
-        // Always verify against the current storage, not a previous scan.
-        val app = context.applicationContext
-        val valid = verifiedIndexedDownloadRecords(DownloadIndexStorage.readForRecovery(app)) {
-            Downloads.isComplete(app, it)
-        }
-        return groupDownloadedRecords(valid) { Downloads.sizeOf(app, it) }
+    fun listIndexed(context: Context): List<DownloadedSeries> =
+        listIndexed(context, DownloadIndexScan(context.applicationContext))
+
+    internal fun listIndexed(context: Context, scan: DownloadIndexScan): List<DownloadedSeries> {
+        val valid = verifiedIndexedDownloadRecords(
+            DownloadIndexStorage.readForRecovery(context.applicationContext),
+            scan::isComplete,
+        ).distinctBy { it.chapterId }
+        return groupDownloadedRecords(valid, scan::sizeOf)
     }
 
     /**
@@ -129,29 +154,58 @@ object DownloadIndex {
      * This handles installs where an earlier recovery pass completed before the
      * current storage tree/library metadata was available.
      */
-    fun list(context: Context): List<DownloadedSeries> {
-        cached?.let { return it }
+    fun list(context: Context): List<DownloadedSeries> = synchronized(reconcileLock) {
+        val version = revision()
+        val storage = DownloadStorageKey.current(context)
+        cached?.takeIf { it.revision == version && it.storage == storage }?.series
+            ?: rebuild(context.applicationContext, DownloadIndexScan(context.applicationContext), version, storage)
+    }
 
-        val appContext = context.applicationContext
+    internal fun list(
+        context: Context,
+        scan: DownloadIndexScan,
+        expectedRevision: Long = revision(),
+        storage: DownloadStorageKey = DownloadStorageKey.current(context),
+    ): List<DownloadedSeries> = synchronized(reconcileLock) {
+        rebuild(context.applicationContext, scan, expectedRevision, storage)
+    }
 
-        // Clear negative completion/size answers that may have been memoised
-        // against an obsolete path mapping, then merge the self-describing tree
-        // back into DownloadPaths before the index asks where chapters live.
-        Downloads.invalidateCompletion()
+    private fun rebuild(
+        appContext: Context,
+        scan: DownloadIndexScan,
+        expectedRevision: Long,
+        storage: DownloadStorageKey,
+    ): List<DownloadedSeries> {
+        checkCurrent(appContext, expectedRevision, storage)
+        // Reconciliation clears lookup caches without declaring a new external
+        // mutation. User/worker mutations increment the revision separately.
+        Downloads.invalidateCompletion(invalidateIndex = false)
         DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
-
-        var result = DownloadIndexBuilder.build(appContext)
+        scan.pathsChanged()
+        val ensureCurrent = { checkCurrent(appContext, expectedRevision, storage) }
+        var result = DownloadIndexBuilder.build(appContext, scan, ensureCurrent)
 
         if (result.isEmpty() && Downloads.count(appContext) > 0) {
+            checkCurrent(appContext, expectedRevision, storage)
             DownloadIndexBuilder.clearRecovery(appContext)
-            Downloads.invalidateCompletion()
+            Downloads.invalidateCompletion(invalidateIndex = false)
             DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
-            result = DownloadIndexBuilder.build(appContext)
+            scan.restart()
+            result = DownloadIndexBuilder.build(appContext, scan, ensureCurrent)
         }
 
-        cached = result
-        cachedIds = result.mapTo(mutableSetOf()) { series -> series.seriesId }
+        checkCurrent(appContext, expectedRevision, storage)
+        cached = CachedIndex(expectedRevision, storage, result)
+        cachedIds = CachedSeriesIds(
+            expectedRevision, storage, result.mapTo(mutableSetOf()) { it.seriesId },
+        )
         return result
+    }
+
+    internal fun checkCurrent(context: Context, expectedRevision: Long, storage: DownloadStorageKey) {
+        if (revision() != expectedRevision || DownloadStorageKey.current(context) != storage) {
+            throw DownloadIndexChangedException()
+        }
     }
 
     /**
@@ -199,17 +253,24 @@ object DownloadIndex {
      * marked at the call site so the next report says what it costs.
      */
     fun seriesIds(context: Context): Set<String> {
-        cachedIds?.let { return it }
+        val version = revision()
+        val storage = DownloadStorageKey.current(context)
+        cachedIds?.takeIf { it.revision == version && it.storage == storage }?.let { return it.ids }
         return DownloadIndexStorage.read(context)
             .filter { Downloads.isComplete(context, it.chapterId) }
             .mapTo(mutableSetOf()) { it.seriesId }
-            .also { cachedIds = it }
+            .also {
+                if (revision() == version && DownloadStorageKey.current(context) == storage) {
+                    cachedIds = CachedSeriesIds(version, storage, it)
+                }
+            }
     }
 
     /** Clears the stamp, so the next [list] scans again. For a moved tree. */
     fun forgetRecovery(context: Context) {
         invalidate()
         DownloadIndexBuilder.clearRecovery(context)
+        invalidate()
     }
 
     // ---------- deleting ----------
@@ -224,5 +285,8 @@ object DownloadIndex {
         DownloadIndexStorage.update(context) { records ->
             records.filterNot { it.chapterId in gone }
         }
+        invalidate()
     }
 }
+
+internal class DownloadIndexChangedException : java.io.IOException("Downloads changed during verification")

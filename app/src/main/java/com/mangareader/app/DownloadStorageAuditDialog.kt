@@ -1,0 +1,83 @@
+package com.mangareader.app
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun DownloadStorageAuditDialog(
+    audit: DownloadStorageAudit,
+    onDismiss: () -> Unit,
+    onRecover: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Download storage audit") },
+        text = {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("${formatBytes(audit.totalBytes)} · ${audit.totalFiles} observed files")
+                        DownloadAuditKind.values().forEach { kind ->
+                            Text("${kind.label}: ${formatBytes(audit.bytes(kind))} · ${audit.count(kind)} folders")
+                        }
+                        if (audit.indexReadable) {
+                            Text("${audit.unmatchedRecords} index records not verified in this inventory")
+                        } else {
+                            Text("The identity index could not be read. Folder classifications do not establish index ownership; the index has not been replaced.")
+                        }
+                        Text(
+                            "Only known download roots are included. Files may change during the scan. " +
+                                "No files are deleted, moved or downloaded by this audit.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (audit.selectedUnavailable) {
+                            Text("Selected storage is not currently writable; results may be partial.")
+                        }
+                    }
+                }
+                items(audit.roots) { root ->
+                    Text(
+                        when {
+                            !root.accessible -> "Not present or inaccessible: ${root.path}"
+                            root.alreadyIncluded -> "Already counted: ${root.path}"
+                            else -> "${formatBytes(root.bytes)} · ${root.files} files: ${root.path}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                items(audit.folders) { folder ->
+                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        Text(
+                            "${folder.kind.label} · ${formatBytes(folder.bytes)}",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        SelectionContainer { Text(folder.path, style = MaterialTheme.typography.bodySmall) }
+                        Text("${folder.files} files · ${folder.detail}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = audit.indexReadable, onClick = onRecover) { Text("Rescan identities") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}

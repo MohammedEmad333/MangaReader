@@ -58,3 +58,44 @@ internal fun collectScannedChapterMarkers(roots: List<File>): List<Pair<String, 
     }
     return observed
 }
+
+/** Only the precise owner-derived suffix used by DownloadPathNaming is evidence. */
+internal fun legacyDownloadFolderMatches(actual: String, desired: String, ownerId: String): Boolean =
+    actual == desired || actual == "$desired (${offlineKey(ownerId).take(6)})"
+
+internal data class LegacyRecoveryBinding(
+    val sourceId: String,
+    val seriesId: String,
+    val chapterId: String,
+    val path: String,
+)
+
+/**
+ * Resolve a one-to-one relation at every level before writing any marker.
+ * Reject a candidate if any competing owner or alternate path exists.
+ */
+internal fun uniqueLegacyRecoveryBindings(
+    candidates: List<LegacyRecoveryBinding>,
+): List<LegacyRecoveryBinding> {
+    val valid = candidates.distinct().filter {
+        it.sourceId.isNotBlank() && it.seriesId.isNotBlank() &&
+            it.chapterId.isNotBlank() && isSafeStoredChapterPath(it.path)
+    }
+    fun sourcePath(binding: LegacyRecoveryBinding) = binding.path.substringBefore('/')
+    fun seriesPath(binding: LegacyRecoveryBinding) = binding.path.substringBeforeLast('/')
+    fun seriesOwner(binding: LegacyRecoveryBinding) = binding.sourceId to binding.seriesId
+    val sourceOwners = valid.groupBy(::sourcePath)
+    val sourcePaths = valid.groupBy { it.sourceId }
+    val seriesOwners = valid.groupBy(::seriesPath)
+    val seriesPaths = valid.groupBy(::seriesOwner)
+    val chapterOwners = valid.groupBy { it.path }
+    val chapterPaths = valid.groupBy { it.chapterId }
+    return valid.filter { binding ->
+        sourceOwners.getValue(sourcePath(binding)).map { it.sourceId }.distinct().size == 1 &&
+            sourcePaths.getValue(binding.sourceId).map(::sourcePath).distinct().size == 1 &&
+            seriesOwners.getValue(seriesPath(binding)).map(::seriesOwner).distinct().size == 1 &&
+            seriesPaths.getValue(seriesOwner(binding)).map(::seriesPath).distinct().size == 1 &&
+            chapterOwners.getValue(binding.path).size == 1 &&
+            chapterPaths.getValue(binding.chapterId).size == 1
+    }
+}
