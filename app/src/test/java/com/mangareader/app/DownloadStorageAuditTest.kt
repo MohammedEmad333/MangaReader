@@ -89,4 +89,23 @@ class DownloadStorageAuditTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun physicalInventoryDoesNotRequirePathBindings() {
+        val root = Files.createTempDirectory("audit-without-paths").toFile()
+        try {
+            val folder = chapter(root, "Source/Series/Chapter", "id", true)
+            val result = auditDownloadStorage(
+                listOf(DownloadAuditRoot(root)),
+                listOf(DownloadAuditBinding("id", "id", folder)),
+                bindingsAvailable = false,
+            )
+            assertTrue(result.indexReadable)
+            assertFalse(result.bindingsAvailable)
+            assertEquals(0, result.count(DownloadAuditKind.INDEXED_COMPLETE))
+            assertEquals(1, result.count(DownloadAuditKind.COMPLETE_UNLINKED))
+            assertEquals(root.walkTopDown().filter { it.isFile }.sumOf { it.length() }, result.totalBytes)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

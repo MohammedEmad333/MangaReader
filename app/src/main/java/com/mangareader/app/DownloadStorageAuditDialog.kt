@@ -36,10 +36,12 @@ internal fun DownloadStorageAuditDialog(
                         DownloadAuditKind.values().forEach { kind ->
                             Text("${kind.label}: ${formatBytes(audit.bytes(kind))} · ${audit.count(kind)} folders")
                         }
-                        if (audit.indexReadable) {
+                        if (audit.indexReadable && audit.bindingsAvailable) {
                             Text("${audit.unmatchedRecords} index records not verified in this inventory")
-                        } else {
+                        } else if (!audit.indexReadable) {
                             Text("The identity index could not be read. Folder classifications do not establish index ownership; the index has not been replaced.")
+                        } else {
+                            Text("Folder mapping is not ready. Physical totals are available, but index ownership is not established. Run the audit again after indexing to compare bindings.")
                         }
                         Text(
                             "Only known download roots are included. Files may change during the scan. " +

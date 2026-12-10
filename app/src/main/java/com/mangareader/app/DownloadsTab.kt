@@ -56,6 +56,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -250,15 +252,16 @@ internal fun DownloadsTab(
             onOpenQueue = onOpenQueue,
             checkingOffline = checkingOffline,
             previousSnapshot = previousSnapshot,
-            auditEnabled = load.complete && load.revision == indexRevision,
+            auditEnabled = true,
             repairEnabled = currentComplete && load.error == null,
             auditingStorage = auditingStorage,
             onAuditStorage = {
-                if (!auditingStorage && load.complete && load.revision == indexRevision) scope.launch {
+                if (!auditingStorage && !checkingOffline) scope.launch {
                     auditingStorage = true
                     try {
                         storageAudit = withContext(Dispatchers.IO) {
-                            scanStoredDownloadStorage(context)
+                            val job = coroutineContext
+                            scanStoredDownloadStorage(context) { job.ensureActive() }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled

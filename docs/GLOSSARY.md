@@ -44,3 +44,6 @@ narrower meaning here than in general use, the Yomu meaning is given.
 | **Download display snapshot** | Disposable, versioned cache of a previously verified list for immediate presentation, scoped to the configured storage and permission. Never authorizes reading or deletion. |
 | **Index revision** | In-process mutation counter that prevents a refresh from publishing an actionable result after downloads or configured storage change. |
 | **Single-flight refresh** | Concurrent requests for the same storage key and index revision share one active scan; replacement scans serialize behind outstanding filesystem work. |
+| **Refresh freshness window** | Five-minute monotonic lifetime for reusing a successful in-process Downloads UI result with unchanged root availability and mutation revision; not proof of unchanged content. |
+| **Root availability observation** | Lightweight configured-root readability/writability check distinguishing reconnects from ordinary foreground transitions without scanning pages. |
+| **Stage-local scan progress** | Count of distinct checked chapter IDs or completed metadata units within a specific indexing stage; unknown totals have no percentage. |

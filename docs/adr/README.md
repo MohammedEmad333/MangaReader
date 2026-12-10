@@ -17,6 +17,7 @@ Statuses: **Proposed** (implemented in an open pull request), **Accepted**
 | [0005](0005-network-policy.md) | Keep cleartext for sources, but never send credentials over it | Accepted | 2026-12-06 |
 | [0006](0006-retain-download-index-on-partial-scans.md) | Retain download identity during partial storage scans | Accepted | 2026-12-09 |
 | [0007](0007-download-storage-inventory.md) | Separate physical download inventory from index verification | Proposed | 2026-12-10 |
+| [0008](0008-lifecycle-aware-download-index-refresh.md) | Keep download refreshes alive across foreground transitions | Proposed | 2026-12-10 |
 
 To add one: copy the section layout of an existing record (Context, Decision,
 Alternatives considered, Consequences, Risks, References), take the next

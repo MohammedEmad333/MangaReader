@@ -27,6 +27,7 @@ internal object DownloadIndexBuilder {
             Downloads.downloadsRoot(context),
             stored,
             ensureCurrent,
+            reportProgress = scan::report,
         )
         Downloads.invalidateCompletion(invalidateIndex = false)
         scan.pathsChanged()

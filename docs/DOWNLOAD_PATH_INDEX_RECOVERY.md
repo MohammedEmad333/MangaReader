@@ -76,3 +76,18 @@ is offered from that report. Unmarked legacy recovery gathers competing
 metadata candidates before binding a folder; an ambiguous owner, a
 conflicting path, an incompatible owner-derived suffix, or an existing
 marker blocks automatic reassignment.
+
+## Foreground refresh and independent audit
+
+Returning from another app does not itself invalidate the index. Active
+requests with the same storage/permission/availability and mutation key
+are reattached; successful completed UI results may be reused for five
+minutes. The foreground tab polls once a minute and explicit refresh still
+invalidates the generation. This revises the former unconditional resume
+invalidation in [ADR 0007](adr/0007-download-storage-inventory.md);
+see [ADR 0008](adr/0008-lifecycle-aware-download-index-refresh.md).
+A fresh indexed list is emitted before older-folder reconciliation and
+stage-local progress is displayed. Storage audit is independently available
+during indexing; when the last published path map or storage resolution
+is unavailable it reports physical totals without claiming index ownership.
+Neither cache freshness nor audit replaces independent file validation.

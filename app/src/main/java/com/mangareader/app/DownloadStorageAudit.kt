@@ -35,6 +35,7 @@ internal data class DownloadStorageAudit(
     val unmatchedRecords: Int,
     val selectedUnavailable: Boolean,
     val indexReadable: Boolean = true,
+    val bindingsAvailable: Boolean = true,
 ) {
     val totalBytes: Long get() = folders.sumOf { it.bytes }
     val totalFiles: Int get() = folders.sumOf { it.files }
@@ -67,6 +68,8 @@ internal fun auditDownloadStorage(
     bindings: List<DownloadAuditBinding>,
     selectedUnavailable: Boolean = false,
     indexReadable: Boolean = true,
+    bindingsAvailable: Boolean = true,
+    checkpoint: () -> Unit = {},
 ): DownloadStorageAudit {
     val observations = mutableListOf<ChapterObservation>()
     val other = mutableListOf<DownloadAuditFolder>()
@@ -84,6 +87,7 @@ internal fun auditDownloadStorage(
     }.getOrDefault(false)
 
     fun measure(file: File, depth: Int): AuditMeasure {
+        checkpoint()
         if (depth > 16 || !plain(file)) return AuditMeasure(skipped = 1)
         if (file.isFile) return AuditMeasure(file.length(), 1)
         if (!file.isDirectory || !visited.add(file.absolutePath)) return AuditMeasure(skipped = 1)
@@ -102,6 +106,7 @@ internal fun auditDownloadStorage(
     }
 
     fun walk(root: DownloadAuditRoot, directory: File, depth: Int) {
+        checkpoint()
         if (!plain(directory) || !visited.add(directory.absolutePath)) {
             recordOther(directory.path, AuditMeasure(skipped = 1))
             return
@@ -161,7 +166,7 @@ internal fun auditDownloadStorage(
         )
     }
 
-    val trustedBindings = if (indexReadable) bindings else emptyList()
+    val trustedBindings = if (indexReadable && bindingsAvailable) bindings else emptyList()
     val byPath = trustedBindings.groupBy {
         runCatching { it.directory.canonicalPath }.getOrDefault(it.directory.absolutePath)
     }
@@ -206,10 +211,14 @@ internal fun auditDownloadStorage(
         trustedBindings.map { it.chapterId }.distinct().count { it !in verifiedRecords },
         selectedUnavailable,
         indexReadable,
+        bindingsAvailable,
     )
 }
 
-internal fun scanStoredDownloadStorage(context: Context): DownloadStorageAudit {
+internal fun scanStoredDownloadStorage(
+    context: Context,
+    checkpoint: () -> Unit = {},
+): DownloadStorageAudit {
     val app = context.applicationContext
     // A corrupt identity index must not prevent an independent physical audit.
     // Do not replace it, treat it as empty, or report a fabricated unmatched count.
@@ -217,16 +226,35 @@ internal fun scanStoredDownloadStorage(context: Context): DownloadStorageAudit {
     val records = index.getOrNull().orEmpty().filter {
         it.chapterId.isNotBlank() && it.sourceId.isNotBlank() && it.seriesId.isNotBlank()
     }
-    val bindings = records.map {
+    val selected = StorageLocation.chosen(app)
+    val internal = app.filesDir
+    val selectedBase = selected?.let(StorageLocation::appFolderIn)
+    val active = StorageLocation.peekResolvedBase(app)
+    val modern = listOfNotNull(active, selectedBase, internal)
+        .map { File(it, StorageLocation.DOWNLOADS) }.distinctBy { it.absolutePath }
+    val legacy = listOfNotNull(active, selected, internal, selectedBase)
+        .map { File(it, StorageLocation.CHAPTERS) }.distinctBy { it.absolutePath }
+    // Do not call pathFor(): that may load/rebuild metadata or wait for
+    // legacy recovery. Unknown ownership does not prevent physical totals.
+    val paths = DownloadPaths.snapshotForAudit()
+    val available = paths != null && active != null
+    val bindings = if (paths != null && active != null) records.map {
+        checkpoint()
+        val storedId = DownloadAliases.resolve(app, it.chapterId)
         DownloadAuditBinding(
-            it.chapterId, DownloadAliases.resolve(app, it.chapterId), Downloads.dirFor(app, it.chapterId),
+            it.chapterId, storedId,
+            resolveDownloadDirectory(
+                File(active, StorageLocation.DOWNLOADS), modern, legacy,
+                storedId, it.chapterId, paths[storedId],
+            ),
         )
-    }
+    } else emptyList()
     return auditDownloadStorage(
-        StorageLocation.downloadReadRoots(app).map { DownloadAuditRoot(it) } +
-            StorageLocation.legacyReadRoots(app).map { DownloadAuditRoot(it, legacy = true) },
+        modern.map { DownloadAuditRoot(it) } + legacy.map { DownloadAuditRoot(it, legacy = true) },
         bindings,
-        selectedUnavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app),
+        selectedUnavailable = selectedBase != null && active != selectedBase,
         indexReadable = index.isSuccess,
+        bindingsAvailable = available,
+        checkpoint = checkpoint,
     )
 }

@@ -102,6 +102,14 @@ internal object StorageLocation {
         return resolved
     }
 
+    /** Existing resolution only: a diagnostic scan never performs a write probe. */
+    @Synchronized
+    fun peekResolvedBase(context: Context): File? {
+        val want = prefs(context).getString(KEY, null)
+        return cachedBase?.takeIf { cachedKey == want }
+            ?: context.applicationContext.filesDir.takeIf { want.isNullOrBlank() }
+    }
+
     private fun resolve(context: Context, want: String?): File {
         val fallback = context.applicationContext.filesDir
         if (want.isNullOrBlank()) return fallback
