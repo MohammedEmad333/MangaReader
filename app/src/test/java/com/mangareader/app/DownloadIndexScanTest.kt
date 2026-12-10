@@ -18,8 +18,11 @@ class DownloadIndexScanTest {
             var measurements = 0
             fun scan() = DownloadIndexScan(
                 directoryFor = { directory },
-                verifyDirectory = { calls++; it == first },
-                measureDirectory = { measurements++; 10 },
+                inspectDirectory = {
+                    calls++
+                    measurements++
+                    IndexedChapterInspection(it == first, if (it == first) 10L else 0L)
+                },
             )
             val one = scan()
             assertTrue(one.isComplete("id"))

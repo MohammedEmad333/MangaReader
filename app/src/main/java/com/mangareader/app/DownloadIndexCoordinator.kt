@@ -86,7 +86,11 @@ internal object DownloadIndexCoordinator {
             var indexed: List<DownloadedSeries>? = null
             var unavailable = false
             var unverified = 0
-            fun current() = DownloadIndex.checkCurrent(app, key.revision, key.storage)
+            val jobContext = coroutineContext
+            fun current() {
+                jobContext.ensureActive()
+                DownloadIndex.checkCurrent(app, key.revision, key.storage)
+            }
             try {
                 current()
                 emit(DownloadsLoadState(
@@ -94,17 +98,22 @@ internal object DownloadIndexCoordinator {
                 ))
                 StorageLocation.invalidate()
                 Downloads.invalidateCompletion(invalidateIndex = false)
-                val scan = DownloadIndexScan(app)
-                indexed = DownloadIndex.listIndexed(app, scan)
-                current()
-                unavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app)
-                unverified = unverifiedDownloadRecordCount(DownloadIndexStorage.readForRecovery(app), indexed)
-                val showPrevious = indexed.isEmpty() && !previous.isNullOrEmpty()
-                emit(DownloadsLoadState(
-                    items = if (showPrevious) previous else indexed,
-                    previousSnapshot = showPrevious, storageUnavailable = unavailable,
-                    unverifiedRecords = unverified, revision = key.revision,
-                ))
+                val scan = DownloadIndexScan(app) { jobContext.ensureActive() }
+                // A cached list already supplies the initial presentation.
+                // Go straight to reconciliation in that case instead of
+                // resolving the entire index twice. A cold start still gets
+                // a separately verified quick list before legacy recovery.
+                if (previous.isNullOrEmpty()) {
+                    indexed = DownloadIndex.listIndexed(app, scan)
+                    current()
+                    unavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app)
+                    unverified = unverifiedDownloadRecordCount(DownloadIndexStorage.readForRecovery(app), indexed)
+                    emit(DownloadsLoadState(
+                        items = indexed,
+                        storageUnavailable = unavailable,
+                        unverifiedRecords = unverified, revision = key.revision,
+                    ))
+                }
 
                 coroutineContext.ensureActive()
                 val recovered = DownloadIndex.list(app, scan, key.revision, key.storage)
@@ -112,7 +121,7 @@ internal object DownloadIndexCoordinator {
                 unavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app)
                 unverified = unverifiedDownloadRecordCount(DownloadIndexStorage.readForRecovery(app), recovered)
                 current()
-                if (!unavailable) {
+                if (!unavailable && (recovered.isNotEmpty() || unverified == 0)) {
                     DownloadDisplayCache.write(
                         app,
                         DownloadDisplaySnapshot(key.storage, System.currentTimeMillis(), recovered),

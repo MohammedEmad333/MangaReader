@@ -7,7 +7,12 @@ internal object DownloadIndexBuilder {
     // Reopen the old one-shot gate once for the multi-root recovery policy.
     private const val RECOVERY_DONE = "download_index_recovered_v3"
 
-    fun build(context: Context, scan: DownloadIndexScan): List<DownloadedSeries> {
+    fun build(
+        context: Context,
+        scan: DownloadIndexScan,
+        ensureCurrent: () -> Unit,
+    ): List<DownloadedSeries> {
+        ensureCurrent()
         val stored = DownloadIndexStorage.readForRecovery(context)
         val selectedUnavailable = StorageLocation.chosen(context) != null &&
             !StorageLocation.active(context)
@@ -21,6 +26,7 @@ internal object DownloadIndexBuilder {
             Downloads.downloadsRoot(context),
             stored,
         )
+        ensureCurrent()
         DownloadPaths.recoverUnmarkedFromLibrary(
             context,
             Downloads.downloadsRoot(context),
@@ -77,6 +83,7 @@ internal object DownloadIndexBuilder {
         if (scanned) {
             val candidates = mutableListOf<DownloadIndexRecord>()
             for (entry in Library.list(context)) {
+                ensureCurrent()
                 for (chapter in ChapterCache.load(context, entry.sourceId, entry.seriesId)) {
                     if (chapter.id.isBlank()) continue
                     // A current alias alone is not independent evidence of the
@@ -110,12 +117,16 @@ internal object DownloadIndexBuilder {
             // Merge with the latest persisted records, not the visible subset
             // captured before a potentially slow scan. Keep temporarily
             // unavailable chapters and concurrent queue completions.
+            ensureCurrent()
             val persisted = DownloadIndexStorage.update(context) { current ->
+                ensureCurrent()
                 mergeRecoveredDownloadRecords(current, recovered)
             }
+            ensureCurrent()
             if (!persisted) throw IOException("Could not safely update the download index")
         }
 
+        ensureCurrent()
         if (scanned && !selectedUnavailable) {
             runCatching {
                 prefs(context)

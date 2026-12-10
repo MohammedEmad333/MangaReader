@@ -61,3 +61,11 @@ and cannot authorize opening or deleting chapters. Explicit integrity
 verification remains independent. See
 [ADR 0007](adr/0007-download-storage-inventory.md). Test with a large real
 library, permission changes, duplicate folders, and missing identities.
+
+The refresh-local inspection uses a shared listing for integrity and byte
+accounting. A nonempty persisted display snapshot skips the separate initial
+index pass while reconciliation runs. A new refresh checks chapter contents
+again; no page-header result is persisted across refreshes. The
+`LargeDownloadIndexScanTest` fixture exercises 20,000 small synthetic page
+files and checks operation counts, missing/invalid pages and inventory totals.
+Its CI runtime is not a prediction of Android external-storage latency.

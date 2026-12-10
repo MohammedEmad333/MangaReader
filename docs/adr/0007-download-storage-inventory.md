@@ -27,8 +27,9 @@ cached chapter lists. Reject conflicting source/series owners. Filter
 legacy lookups against observed hash directory names before filesystem
 verification. Keep ADR 0006's retained identity and offline integrity rules.
 
-Within a single refresh, share directory verification and size measurements
-between index and recovery stages. Resolve paths again after metadata
+Within a single refresh, share one directory listing, integrity result and
+size measurement between index and recovery stages. With a usable nonempty
+display snapshot, bypass the separate quick-index pass and reconcile directly. Resolve paths again after metadata
 reconciliation and discard evidence at the end of the refresh.
 
 Persist a bounded, versioned display snapshot in the app's cache directory
@@ -81,3 +82,15 @@ reported device before publishing.
 - [Mihon DownloadCache, pinned](https://github.com/mihonapp/mihon/blob/f7f294511bd6ffaf67cd9bd4dec5f643888c8346/app/src/main/java/eu/kanade/tachiyomi/data/download/DownloadCache.kt)
 - [Mihon DownloadProvider, pinned](https://github.com/mihonapp/mihon/blob/f7f294511bd6ffaf67cd9bd4dec5f643888c8346/app/src/main/java/eu/kanade/tachiyomi/data/download/DownloadProvider.kt)
 - [Aniyomi AnimeDownloadCache, pinned](https://github.com/aniyomiorg/aniyomi/blob/97414446b8a95994c72dd33c41c971a89d4d25b8/app/src/main/java/eu/kanade/tachiyomi/data/download/anime/AnimeDownloadCache.kt)
+
+### Scale regression and safety gates
+
+A synthetic JVM fixture creates 400 chapters with 50 page files each,
+checks that the two refresh stages read each page once in the normal case,
+and checks a fresh scan and read-only inventory after page removal and
+corruption. No wall-clock threshold is asserted on shared CI hardware.
+Cancellation is checked between chapter inspections and recovery fences
+are checked before committing recovered identities. Storage moves and
+activity resume invalidate the presentation generation. A cross-refresh
+page-content cache is deliberately not introduced: names, timestamps and
+lengths alone do not prove unchanged content.

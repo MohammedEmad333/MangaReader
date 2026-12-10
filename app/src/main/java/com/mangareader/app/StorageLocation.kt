@@ -287,7 +287,13 @@ internal object StorageLocation {
         StorageMover.hasStore(base)
 
     /** Moves only the folders this app owns from one base to another. */
-    fun moveStore(from: File, to: File): Result<Int> =
-        StorageMover.moveStore(from, to)
+    fun moveStore(from: File, to: File): Result<Int> {
+        DownloadIndex.invalidate()
+        return try {
+            StorageMover.moveStore(from, to)
+        } finally {
+            Downloads.invalidateCompletion()
+        }
+    }
 
 }

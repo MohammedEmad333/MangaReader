@@ -167,6 +167,7 @@ internal fun DownloadsTab(
             if (event == Lifecycle.Event.ON_PAUSE) backgrounded = true
             if (event == Lifecycle.Event.ON_RESUME && backgrounded) {
                 backgrounded = false
+                DownloadIndex.invalidate()
                 localTick++
             }
         }

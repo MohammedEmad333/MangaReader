@@ -182,7 +182,8 @@ object DownloadIndex {
         Downloads.invalidateCompletion(invalidateIndex = false)
         DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
         scan.pathsChanged()
-        var result = DownloadIndexBuilder.build(appContext, scan)
+        val ensureCurrent = { checkCurrent(appContext, expectedRevision, storage) }
+        var result = DownloadIndexBuilder.build(appContext, scan, ensureCurrent)
 
         if (result.isEmpty() && Downloads.count(appContext) > 0) {
             checkCurrent(appContext, expectedRevision, storage)
@@ -190,7 +191,7 @@ object DownloadIndex {
             Downloads.invalidateCompletion(invalidateIndex = false)
             DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
             scan.restart()
-            result = DownloadIndexBuilder.build(appContext, scan)
+            result = DownloadIndexBuilder.build(appContext, scan, ensureCurrent)
         }
 
         checkCurrent(appContext, expectedRevision, storage)

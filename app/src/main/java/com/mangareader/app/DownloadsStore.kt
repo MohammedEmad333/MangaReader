@@ -280,12 +280,20 @@ internal data class OfflineChapterIntegrity(
     val isComplete: Boolean,
 )
 
-internal fun inspectOfflineChapter(dir: File): OfflineChapterIntegrity {
+internal fun inspectOfflineChapter(dir: File): OfflineChapterIntegrity =
+    inspectOfflineChapterEntries(dir, dir.listFiles().orEmpty(), ::isUsableReaderPage)
+
+/** One listing can serve both integrity checking and index size accounting. */
+internal fun inspectOfflineChapterEntries(
+    dir: File,
+    children: Array<File>,
+    verifyPage: (File) -> Boolean,
+): OfflineChapterIntegrity {
     val marker = File(dir, ".complete")
     val expected = marker.takeIf { it.isFile }?.let {
         runCatching { it.readText().trim().toIntOrNull() }.getOrNull()
     }?.takeIf { it in 1..2000 }
-    val files = dir.listFiles().orEmpty().filter { file ->
+    val files = children.filter { file ->
         isStoredChapterPage(file) || isIndexedUnreadableChapterPage(file)
     }
     val indexed = files.mapNotNull { file ->
@@ -295,7 +303,7 @@ internal fun inspectOfflineChapter(dir: File): OfflineChapterIntegrity {
         (0 until expected).filter { indexed[it].isNullOrEmpty() }
     val invalid = indexed.entries.filter { (number, entries) ->
         (expected != null && number !in 0 until expected) ||
-            entries.size != 1 || entries.any { !isUsableReaderPage(it) }
+            entries.size != 1 || entries.any { !verifyPage(it) }
     }.map { it.key }.sorted()
     return OfflineChapterIntegrity(
         expectedPages = expected,
