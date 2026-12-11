@@ -47,3 +47,4 @@ narrower meaning here than in general use, the Yomu meaning is given.
 | **Refresh freshness window** | Five-minute monotonic lifetime for reusing a successful in-process Downloads UI result with unchanged root availability and mutation revision; not proof of unchanged content. |
 | **Root availability observation** | Lightweight configured-root readability/writability check distinguishing reconnects from ordinary foreground transitions without scanning pages. |
 | **Stage-local scan progress** | Count of distinct checked chapter IDs or completed metadata units within a specific indexing stage; unknown totals have no percentage. |
+| **Download recovery dry run** | Read-only comparison of complete unlinked folders against retained chapter/index metadata. Produces proposed matches and ambiguity reasons without writing markers or changing downloads. |

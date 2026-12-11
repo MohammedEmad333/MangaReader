@@ -96,3 +96,21 @@ The audit dialog's **Copy full report** action copies the complete line-oriented
 summary, all roots and every classified folder path/detail to the Android
 clipboard. It exports the full in-memory audit rather than only the currently
 visible scroll viewport; no filesystem changes are performed.
+
+## Read-only recovery dry run
+
+From the storage audit, **Generate recovery dry-run TXT** analyzes every
+complete unlinked folder against the locally readable download index,
+source-qualified cached chapter lists and existing path snapshot. It prefers
+a unique chapter ID marker; without one it requires a unique sanitized
+source/series/chapter path match. It reports ambiguous owners, duplicate
+markers, multiple folders for one candidate, existing path conflicts,
+partial series matches and folders without metadata.
+
+The report is written only to the app's private cache directory and shared
+through FileProvider. Reading source JSON for this operation avoids
+AtomicFile.openRead() so a backup file is not reconciled as a side effect.
+The analysis does not call recovery writers, create chapter markers, alter
+either download index, move/delete pages, or download anything. A match is
+only a proposal; any later recovery must re-check current page integrity and
+identity immediately before applying it. See [ADR 0009](adr/0009-read-only-download-recovery-dry-run.md).

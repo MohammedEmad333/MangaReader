@@ -27,6 +27,8 @@ internal fun DownloadStorageAuditDialog(
     audit: DownloadStorageAudit,
     onDismiss: () -> Unit,
     onRecover: () -> Unit,
+    onDryRunRecovery: () -> Unit,
+    dryRunBusy: Boolean = false,
 ) {
     val clipboard = LocalClipboardManager.current
     var copied by remember(audit) { mutableStateOf(false) }
@@ -93,7 +95,12 @@ internal fun DownloadStorageAuditDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = audit.indexReadable, onClick = onRecover) { Text("Rescan identities") }
+            Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
+                TextButton(enabled = !dryRunBusy, onClick = onDryRunRecovery) {
+                    Text(if (dryRunBusy) "Generating report…" else "Generate recovery dry-run TXT")
+                }
+                TextButton(enabled = audit.indexReadable, onClick = onRecover) { Text("Rescan identities") }
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Close") }

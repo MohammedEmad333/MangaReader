@@ -2,4 +2,6 @@
 <paths>
     <!-- Only share downloaded extension APKs with Android's package installer. -->
     <cache-path name="cache_apks" path="extension-apks/" />
+    <!-- Read-only diagnostic reports shared through the non-exported FileProvider. -->
+    <cache-path name="cache_reports" path="reports/" />
 </paths>
