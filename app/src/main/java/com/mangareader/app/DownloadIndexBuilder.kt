@@ -21,15 +21,18 @@ internal object DownloadIndexBuilder {
 
         // Repair readable folders before filtering stored records by isComplete:
         // without their path mapping the old records would be discarded first.
+        scan.phase("Recovering older folder identities")
         DownloadPaths.recoverUnmarkedFromMetadata(
             context,
             Downloads.downloadsRoot(context),
             stored,
             ensureCurrent,
+            reportProgress = scan::report,
         )
         Downloads.invalidateCompletion(invalidateIndex = false)
         scan.pathsChanged()
 
+        scan.phase("Verifying saved chapter records", indexedChapterIds(stored).size)
         val live = verifiedIndexedDownloadRecords(stored, scan::isComplete)
             .distinctBy { it.chapterId }
         val known = live.map { it.chapterId }.toMutableSet()
@@ -42,8 +45,9 @@ internal object DownloadIndexBuilder {
         // require the series to still be in the library and covers downloads
         // created after readable paths existed but before downloads_index.json
         // was populated reliably.
-        DownloadPaths.knownChapterIds(context).forEach { chapterId ->
-            if (chapterId in known) return@forEach
+        val additionalIds = DownloadPaths.knownChapterIds(context) - known
+        scan.phase("Checking additional saved paths", additionalIds.size)
+        additionalIds.forEach { chapterId ->
             if (!scan.isComplete(chapterId)) return@forEach
             val identity = DownloadPaths.recoverIdentity(context, chapterId)
             if (identity == null) {
@@ -78,7 +82,9 @@ internal object DownloadIndexBuilder {
 
         if (scanned) {
             val candidates = mutableListOf<DownloadIndexRecord>()
-            for (entry in Library.list(context)) {
+            val library = Library.list(context)
+            scan.phase("Matching library metadata", library.size)
+            for ((index, entry) in library.withIndex()) {
                 ensureCurrent()
                 for (chapter in ChapterCache.load(context, entry.sourceId, entry.seriesId)) {
                     if (chapter.id.isBlank()) continue
@@ -97,8 +103,13 @@ internal object DownloadIndexBuilder {
                         cover = entry.cover,
                     )
                 }
+                if (index == 0 || (index + 1) % 10 == 0 || index + 1 == library.size) {
+                    scan.report("Matching library metadata", index + 1, library.size)
+                }
             }
-            for (candidate in uniqueCachedDownloadOwners(candidates)) {
+            val owners = uniqueCachedDownloadOwners(candidates)
+            scan.phase("Verifying recovered identities", owners.size)
+            for (candidate in owners) {
                 val id = candidate.chapterId
                 if (!scan.isComplete(id) || !known.add(id)) continue
                 recovered += storedById[id]?.takeIf {
@@ -123,6 +134,7 @@ internal object DownloadIndexBuilder {
         }
 
         ensureCurrent()
+        scan.phase("Saving verified download list")
         if (scanned && !selectedUnavailable) {
             runCatching {
                 prefs(context)

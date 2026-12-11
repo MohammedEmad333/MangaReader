@@ -71,6 +71,11 @@ internal object DownloadPaths {
     private var series = mutableMapOf<String, String>()
     private var chapters = mutableMapOf<String, String>()
     private var loaded = false
+    // Immutable last published map: the physical audit need not acquire the
+    // path-recovery lock or load/rebuild metadata.
+    @Volatile private var auditPaths: Map<String, String>? = null
+
+    fun snapshotForAudit(): Map<String, String>? = auditPaths
 
     // ---------- lookup ----------
 
@@ -259,6 +264,7 @@ internal object DownloadPaths {
         downloadsRoot: File,
         records: List<DownloadIndexRecord>,
         ensureCurrent: () -> Unit,
+        reportProgress: (String, Int, Int) -> Unit = { _, _, _ -> },
     ): Int {
         load(context)
         if (!hasUnmarkedCompleteDownloadFolders(downloadsRoot)) return 0
@@ -269,12 +275,17 @@ internal object DownloadPaths {
                     record.chapterId, record.chapterName,
                 ))
             }
-            Library.list(context).forEach { entry ->
+            val library = Library.list(context)
+            reportProgress("Reading legacy library metadata", 0, library.size)
+            library.forEachIndexed { index, entry ->
                 ensureCurrent()
                 ChapterCache.load(context, entry.sourceId, entry.seriesId).forEach { chapter ->
                     add(RecoveryCandidate(
                         entry.sourceId, entry.seriesId, entry.title, chapter.id, chapter.name,
                     ))
+                }
+                if (index == 0 || (index + 1) % 10 == 0 || index + 1 == library.size) {
+                    reportProgress("Reading legacy library metadata", index + 1, library.size)
                 }
             }
         }
@@ -286,10 +297,13 @@ internal object DownloadPaths {
 
         // Match the actual generated suffix for this owner, never another
         // owner's six-digit suffix. Do not overwrite pre-existing maps.
-        candidates.filter {
+        val groups = candidates.filter {
             it.sourceId.isNotBlank() && it.seriesId.isNotBlank() && it.chapterId.isNotBlank()
-        }.distinct().groupBy { it.sourceId to it.seriesId }.forEach { (seriesKey, group) ->
+        }.distinct().groupBy { it.sourceId to it.seriesId }.entries.toList()
+        reportProgress("Matching legacy series folders", 0, groups.size)
+        groups.forEachIndexed { index, (seriesKey, group) ->
             ensureCurrent()
+            if (index % 10 == 0) reportProgress("Matching legacy series folders", index, groups.size)
             val owner = "${seriesKey.first}|${seriesKey.second}"
             val sourceNamesForOwner = buildSet {
                 add(clean(seriesKey.first, seriesKey.first))
@@ -298,8 +312,8 @@ internal object DownloadPaths {
             }
             val sourceDir = uniqueMatchingDir(
                 sourceDirs, sourceNamesForOwner, seriesKey.first, sources[seriesKey.first],
-            ) ?: return@forEach
-            if (sources.any { (id, folder) -> id != seriesKey.first && folder == sourceDir.name }) return@forEach
+            ) ?: return@forEachIndexed
+            if (sources.any { (id, folder) -> id != seriesKey.first && folder == sourceDir.name }) return@forEachIndexed
             val seriesDirs = sourceDir.listFiles().orEmpty().filter { it.isDirectory }
             group.groupBy { it.seriesTitle }.forEach seriesLoop@ { (title, chaptersForTitle) ->
                 val seriesDir = uniqueMatchingDir(
@@ -324,12 +338,15 @@ internal object DownloadPaths {
                 }
             }
         }
+        reportProgress("Matching legacy series folders", groups.size, groups.size)
         // A folder may match multiple records, and a record may match multiple
         // paths. Check the source, series and chapter relationships together.
         val valid = uniqueLegacyRecoveryBindings(proposals)
         var recovered = 0
-        for (binding in valid) {
+        reportProgress("Checking legacy chapter bindings", 0, valid.size)
+        for ((index, binding) in valid.withIndex()) {
             ensureCurrent()
+            if (index % 10 == 0) reportProgress("Checking legacy chapter bindings", index, valid.size)
             val directory = File(downloadsRoot, binding.path)
             val marker = File(directory, ID_MARKER)
             if (!inspectOfflineChapter(directory).isComplete) continue
@@ -350,6 +367,7 @@ internal object DownloadPaths {
             recovered++
         }
         if (recovered > 0) save(context)
+        reportProgress("Checking legacy chapter bindings", valid.size, valid.size)
         return recovered
     }
 
@@ -401,6 +419,7 @@ internal object DownloadPaths {
                 sources = parsed.first
                 series = parsed.second
                 chapters = parsed.third
+                auditPaths = chapters.toMap()
                 return
             }
             // A corrupt index is not proof that downloads disappeared. Rebuild
@@ -412,6 +431,7 @@ internal object DownloadPaths {
         // scan once per process rather than quietly reporting nothing downloaded.
         scan(StorageLocation.downloadReadRoots(context))
         if (chapters.isNotEmpty()) save(context)
+        else auditPaths = emptyMap()
     }
 
     private fun readMap(
@@ -430,6 +450,7 @@ internal object DownloadPaths {
     }
 
     private fun save(context: Context) {
+        auditPaths = chapters.toMap()
         runCatching {
             val root = JSONObject()
                 .put("sources", writeMap(sources))

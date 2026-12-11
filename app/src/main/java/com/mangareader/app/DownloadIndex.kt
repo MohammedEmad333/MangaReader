@@ -134,10 +134,9 @@ object DownloadIndex {
         listIndexed(context, DownloadIndexScan(context.applicationContext))
 
     internal fun listIndexed(context: Context, scan: DownloadIndexScan): List<DownloadedSeries> {
-        val valid = verifiedIndexedDownloadRecords(
-            DownloadIndexStorage.readForRecovery(context.applicationContext),
-            scan::isComplete,
-        ).distinctBy { it.chapterId }
+        val records = DownloadIndexStorage.readForRecovery(context.applicationContext)
+        scan.phase("Checking indexed chapters", indexedChapterIds(records).size)
+        val valid = verifiedIndexedDownloadRecords(records, scan::isComplete).distinctBy { it.chapterId }
         return groupDownloadedRecords(valid, scan::sizeOf)
     }
 
@@ -180,6 +179,7 @@ object DownloadIndex {
         // Reconciliation clears lookup caches without declaring a new external
         // mutation. User/worker mutations increment the revision separately.
         Downloads.invalidateCompletion(invalidateIndex = false)
+        scan.phase("Reconciling folder mappings")
         DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
         scan.pathsChanged()
         val ensureCurrent = { checkCurrent(appContext, expectedRevision, storage) }
@@ -189,6 +189,7 @@ object DownloadIndex {
             checkCurrent(appContext, expectedRevision, storage)
             DownloadIndexBuilder.clearRecovery(appContext)
             Downloads.invalidateCompletion(invalidateIndex = false)
+            scan.phase("Rechecking older folder mappings")
             DownloadPaths.rebuild(appContext, StorageLocation.downloadReadRoots(appContext))
             scan.restart()
             result = DownloadIndexBuilder.build(appContext, scan, ensureCurrent)
@@ -290,3 +291,8 @@ object DownloadIndex {
 }
 
 internal class DownloadIndexChangedException : java.io.IOException("Downloads changed during verification")
+
+internal fun indexedChapterIds(records: List<DownloadIndexRecord>): Set<String> =
+    records.asSequence()
+        .filter { it.chapterId.isNotBlank() && it.sourceId.isNotBlank() && it.seriesId.isNotBlank() }
+        .map { it.chapterId }.toSet()

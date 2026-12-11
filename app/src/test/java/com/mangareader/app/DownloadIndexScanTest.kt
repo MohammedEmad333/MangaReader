@@ -52,4 +52,27 @@ class DownloadIndexScanTest {
         assertEquals(listOf(distinct), uniqueCachedDownloadOwners(listOf(record, other, distinct)))
         assertEquals(listOf(record), uniqueCachedDownloadOwners(listOf(record, record)))
     }
+
+    @Test fun progressCountsDistinctChapterChecksNotSizeLookups() {
+        val base = Files.createTempDirectory("index-progress").toFile()
+        try {
+            val events = mutableListOf<DownloadScanProgress>()
+            val scan = DownloadIndexScan(
+                directoryFor = { File(base, it) },
+                inspectDirectory = { IndexedChapterInspection(true, 10) },
+                reportProgress = { events += it },
+            )
+            scan.phase("Checking", 2)
+            scan.isComplete("one")
+            scan.isComplete("one")
+            scan.sizeOf("one")
+            scan.isComplete("two")
+            assertEquals(listOf(0, 1, 2), events.map { it.checked })
+            assertEquals("Checking: 2 / 2", events.last().label)
+            scan.phase("Recovering")
+            assertEquals(null, events.last().total)
+        } finally {
+            base.deleteRecursively()
+        }
+    }
 }

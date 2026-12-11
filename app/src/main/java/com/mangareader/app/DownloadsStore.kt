@@ -33,31 +33,10 @@ object Downloads {
     fun dirFor(context: Context, chapterId: String): File {
         val storedId = DownloadAliases.resolve(context, chapterId)
         val assigned = DownloadPaths.pathFor(context, storedId)
-        if (assigned != null) {
-            val active = downloadsRoot(context)
-            val mapped = File(active, assigned)
-            findMappedDownloadDirectory(
-                active, StorageLocation.downloadReadRoots(context), assigned,
-                setOf(storedId, chapterId),
-            )?.let { return it }
-            legacyDir(context, storedId)?.let { return it }
-            // Never open or overwrite an occupied directory whose marker names
-            // another chapter. The existing hash fallback remains isolated.
-            val hashed = File(active, hashOf(storedId))
-            if (hashed.isDirectory || mapped.exists()) return hashed
-            return mapped
-        }
-        return legacyDir(context, storedId)
-            ?: File(downloadsRoot(context), hashOf(storedId))
-    }
-
-    private fun legacyDir(context: Context, chapterId: String): File? {
-        val name = hashOf(chapterId)
-        StorageLocation.legacyReadRoots(context).forEach { root ->
-            val dir = File(root, name)
-            if (dir.exists()) return dir
-        }
-        return null
+        return resolveDownloadDirectory(
+            downloadsRoot(context), StorageLocation.downloadReadRoots(context),
+            StorageLocation.legacyReadRoots(context), storedId, chapterId, assigned,
+        )
     }
 
     fun cacheDirFor(context: Context, chapterId: String): File =
@@ -237,6 +216,30 @@ internal fun isStoredChapterPage(file: File): Boolean {
     if (numeric.length !in 1..8 || numeric.any { !it.isDigit() }) return false
     return extension.isEmpty() || extension.lowercase() in
         setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "heif", "heic", "bmp")
+}
+
+/** Resolve from supplied path/root evidence without loading or repairing metadata. */
+internal fun resolveDownloadDirectory(
+    activeRoot: File,
+    modernRoots: List<File>,
+    legacyRoots: List<File>,
+    storedId: String,
+    chapterId: String,
+    assigned: String?,
+): File {
+    val name = offlineKey(storedId)
+    fun legacyDir(): File? = legacyRoots.asSequence().map { File(it, name) }.firstOrNull { it.exists() }
+    if (assigned != null) {
+        val mapped = File(activeRoot, assigned)
+        findMappedDownloadDirectory(
+            activeRoot, modernRoots, assigned, setOf(storedId, chapterId),
+        )?.let { return it }
+        legacyDir()?.let { return it }
+        val hashed = File(activeRoot, name)
+        if (hashed.isDirectory || mapped.exists()) return hashed
+        return mapped
+    }
+    return legacyDir() ?: File(activeRoot, name)
 }
 
 /**

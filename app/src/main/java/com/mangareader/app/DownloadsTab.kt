@@ -56,6 +56,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -167,7 +169,8 @@ internal fun DownloadsTab(
             if (event == Lifecycle.Event.ON_PAUSE) backgrounded = true
             if (event == Lifecycle.Event.ON_RESUME && backgrounded) {
                 backgrounded = false
-                DownloadIndex.invalidate()
+                // Reattach to the active scan unless the coordinator observes
+                // a storage/revision change or its completed result expires.
                 localTick++
             }
         }
@@ -175,25 +178,39 @@ internal fun DownloadsTab(
         onDispose { activity?.lifecycle?.removeObserver(observer) }
     }
 
+    LaunchedEffect(activity) {
+        while (true) {
+            delay(60_000L)
+            if (activity?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) != false) {
+                localTick++
+            }
+        }
+    }
     val indexRevision by DownloadIndex.changes.collectAsState()
     val revision = Triple(downloadTick, localTick, indexRevision)
-    val load by produceState(DownloadsLoadState(), revision) {
+    val delivered by produceState<Pair<Triple<Int, Int, Long>?, DownloadsLoadState>>(
+        null to DownloadsLoadState(), revision,
+    ) {
         val app = context.applicationContext
         val refresh = withContext(Dispatchers.IO) { DownloadIndexCoordinator.request(app) }
-        refresh.collect { value = it }
+        refresh.collect { value = revision to it }
     }
-    // Old flow values can survive for a composition while a new request starts.
-    // Never authorize row actions from that value.
-    val previousSnapshot = load.previousSnapshot || load.revision != indexRevision
+    val load = delivered.second
+    // Keep the previous list visible, but gate actions until the new request
+    // attaches and confirms the storage/revision.
+    val previousSnapshot = delivered.first != revision ||
+        load.previousSnapshot || load.revision != indexRevision
     val currentComplete = load.complete && !previousSnapshot
     // UI timer is independent from potentially blocking disk IO.
-    val scanSlow by produceState(false, revision) {
+    val scanSlow by produceState(false, indexRevision, load.complete) {
         value = false
         delay(12_000L)
         value = true
     }
     val loaded = load.items
-    val offlineAnimeCount = remember(revision) { AnimeOfflineIndex.list(context).size }
+    val offlineAnimeCount by produceState(0, downloadTick, indexRevision) {
+        value = withContext(Dispatchers.IO) { AnimeOfflineIndex.list(context).size }
+    }
     val series = loaded ?: emptyList()
     val sortMode = runCatching { DownloadsSortMode.valueOf(sortModeName) }
         .getOrDefault(DownloadsSortMode.SIZE)
@@ -235,15 +252,16 @@ internal fun DownloadsTab(
             onOpenQueue = onOpenQueue,
             checkingOffline = checkingOffline,
             previousSnapshot = previousSnapshot,
-            auditEnabled = load.complete && load.revision == indexRevision,
+            auditEnabled = true,
             repairEnabled = currentComplete && load.error == null,
             auditingStorage = auditingStorage,
             onAuditStorage = {
-                if (!auditingStorage && load.complete && load.revision == indexRevision) scope.launch {
+                if (!auditingStorage && !checkingOffline) scope.launch {
                     auditingStorage = true
                     try {
                         storageAudit = withContext(Dispatchers.IO) {
-                            scanStoredDownloadStorage(context)
+                            val job = coroutineContext
+                            scanStoredDownloadStorage(context) { job.ensureActive() }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -281,9 +299,28 @@ internal fun DownloadsTab(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        val loadWarning = load.error ?: if (scanSlow && !currentComplete) {
-            "Reading local download folders is taking longer than expected."
-        } else if (load.storageUnavailable || load.unverifiedRecords > 0) {
+        if (!load.complete || delivered.first != revision) {
+            val progress = load.progress
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(progress?.label ?: "Preparing local download check…", style = MaterialTheme.typography.bodySmall)
+                val total = progress?.total
+                if (progress != null && total != null && total > 0) {
+                    LinearProgressIndicator(
+                        progress = { (progress.checked.toFloat() / total).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                if (scanSlow) {
+                    Text("Indexing continues when you switch apps.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        val loadWarning = load.error ?: if (load.complete && (load.storageUnavailable || load.unverifiedRecords > 0)) {
             "Recheck storage access and saved chapters."
         } else null
         if (loadWarning != null) {
@@ -358,7 +395,7 @@ internal fun DownloadsTab(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    if (scanSlow || load.error != null) {
+                    if (load.error != null) {
                         "Download folder needs attention. Tap Retry above."
                     } else {
                         "Checking locally saved chapters…"
@@ -378,7 +415,8 @@ internal fun DownloadsTab(
                 )
             }
         } else PullToRefreshBox(
-            isRefreshing = !currentComplete && load.error == null,
+            // The stage progress above the list replaces the obstructing spinner.
+            isRefreshing = false,
             onRefresh = {
                 if (!auditingStorage && !checkingOffline) {
                     DownloadIndex.invalidate()
