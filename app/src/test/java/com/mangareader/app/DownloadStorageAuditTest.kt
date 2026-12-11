@@ -108,4 +108,42 @@ class DownloadStorageAuditTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun plainTextExportIncludesEveryFolderRootAndClassification() {
+        val base = Files.createTempDirectory("storage-audit-export").toFile()
+        try {
+            val folders = (0 until 306).map { index ->
+                DownloadAuditFolder(
+                    path = File(base, "Source/Series/Chapter-$index").absolutePath,
+                    kind = if (index == 305) DownloadAuditKind.COMPLETE_UNLINKED
+                        else DownloadAuditKind.INDEXED_COMPLETE,
+                    bytes = index.toLong() + 1,
+                    files = 3,
+                    detail = "3 verified pages",
+                )
+            }
+            val audit = DownloadStorageAudit(
+                roots = listOf(
+                    DownloadAuditRootResult(base.absolutePath, true, 1234, 918),
+                    DownloadAuditRootResult("/missing", false),
+                ),
+                folders = folders,
+                unmatchedRecords = 6,
+                selectedUnavailable = false,
+            )
+            val report = audit.toPlainText()
+            assertTrue(report.contains("Total:"))
+            assertTrue(report.contains("Index records not verified: 6"))
+            assertTrue(report.contains("All observed folders and paths (306)"))
+            assertTrue(report.contains("Chapter-0"))
+            assertTrue(report.contains("Chapter-305"))
+            assertTrue(report.contains("/missing"))
+            assertTrue(report.contains("Complete, no verified index binding"))
+            assertTrue(report.contains("No files were deleted"))
+            assertEquals(305, report.lineSequence().count { it.matches(Regex("\\d+\\. Indexed and complete")) })
+            assertEquals(1, report.lineSequence().count { it.matches(Regex("\\d+\\. Complete, no verified index binding")) })
+        } finally {
+            base.deleteRecursively()
+        }
+    }
 }

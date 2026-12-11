@@ -13,7 +13,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -22,6 +28,8 @@ internal fun DownloadStorageAuditDialog(
     onDismiss: () -> Unit,
     onRecover: () -> Unit,
 ) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(audit) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Download storage audit") },
@@ -32,6 +40,15 @@ internal fun DownloadStorageAuditDialog(
             ) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(audit.toPlainText()))
+                                copied = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (copied) "Full report copied" else "Copy full report")
+                        }
                         Text("${formatBytes(audit.totalBytes)} · ${audit.totalFiles} observed files")
                         DownloadAuditKind.values().forEach { kind ->
                             Text("${kind.label}: ${formatBytes(audit.bytes(kind))} · ${audit.count(kind)} folders")

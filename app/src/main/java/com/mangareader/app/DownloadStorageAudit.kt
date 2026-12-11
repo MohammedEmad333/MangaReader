@@ -258,3 +258,44 @@ internal fun scanStoredDownloadStorage(
         checkpoint = checkpoint,
     )
 }
+
+/** Complete, line-oriented export; unlike the dialog viewport this includes every folder. */
+internal fun DownloadStorageAudit.toPlainText(): String = buildString {
+    appendLine("Download storage audit")
+    appendLine("Total: ${formatBytes(totalBytes)} · $totalBytes bytes · $totalFiles observed files")
+    appendLine()
+    DownloadAuditKind.values().forEach { kind ->
+        appendLine("${kind.label}: ${formatBytes(bytes(kind))} · ${bytes(kind)} bytes · ${count(kind)} folders")
+    }
+    appendLine()
+    appendLine("Identity index readable: $indexReadable")
+    appendLine("Folder bindings available: $bindingsAvailable")
+    if (indexReadable && bindingsAvailable) {
+        appendLine("Index records not verified: $unmatchedRecords")
+    } else {
+        appendLine("Index ownership: unavailable; physical folder classification does not prove ownership")
+    }
+    appendLine("Selected storage unavailable: $selectedUnavailable")
+    appendLine()
+    appendLine("Storage roots")
+    roots.forEach { root ->
+        val status = when {
+            !root.accessible -> "not present or inaccessible"
+            root.alreadyIncluded -> "already counted"
+            else -> "readable"
+        }
+        appendLine("- $status · ${root.path} · ${formatBytes(root.bytes)} · ${root.bytes} bytes · ${root.files} files")
+    }
+    appendLine()
+    appendLine("All observed folders and paths (${folders.size})")
+    folders.forEachIndexed { index, folder ->
+        appendLine("${index + 1}. ${folder.kind.label}")
+        appendLine("   Size: ${formatBytes(folder.bytes)} (${folder.bytes} bytes)")
+        appendLine("   Files: ${folder.files}")
+        appendLine("   Path: ${folder.path}")
+        appendLine("   Detail: ${folder.detail}")
+    }
+    appendLine()
+    appendLine("This is a read-only point-in-time inventory of known roots. Files may change during the scan.")
+    appendLine("No files were deleted, moved, modified or downloaded by the audit.")
+}
