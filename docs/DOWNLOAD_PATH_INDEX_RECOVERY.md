@@ -91,3 +91,8 @@ stage-local progress is displayed. Storage audit is independently available
 during indexing; when the last published path map or storage resolution
 is unavailable it reports physical totals without claiming index ownership.
 Neither cache freshness nor audit replaces independent file validation.
+
+The audit dialog's **Copy full report** action copies the complete line-oriented
+summary, all roots and every classified folder path/detail to the Android
+clipboard. It exports the full in-memory audit rather than only the currently
+visible scroll viewport; no filesystem changes are performed.
