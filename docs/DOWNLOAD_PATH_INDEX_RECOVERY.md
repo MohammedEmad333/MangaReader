@@ -100,12 +100,16 @@ visible scroll viewport; no filesystem changes are performed.
 ## Read-only recovery dry run
 
 From the storage audit, **Generate recovery dry-run TXT** analyzes every
-complete unlinked folder against the locally readable download index,
-source-qualified cached chapter lists and existing path snapshot. It prefers
-a unique chapter ID marker; without one it requires a unique sanitized
-source/series/chapter path match. It reports ambiguous owners, duplicate
-markers, multiple folders for one candidate, existing path conflicts,
-partial series matches and folders without metadata.
+complete unlinked folder against `downloads_index.json`, the three maps in
+`download_paths.json`, and retained source-qualified chapter lists. The path
+index is parsed directly from its JSON bytes (including a read-only fallback
+to its `.bak` file); the dry run does not call `DownloadPaths.load()`,
+`recoverIdentity()`, `rebuild()` or `AtomicFile.openRead()`. A path-index
+candidate is accepted only when its chapter path is safe and both source and
+source-qualified series folder owners are unique. The report labels evidence
+sources and detects marker/path-index conflicts, unresolved owners, duplicate
+markers, multiple folders for one candidate, existing path conflicts, partial
+series matches and folders without metadata.
 
 The report is written only to the app's private cache directory and shared
 through FileProvider. Reading source JSON for this operation avoids

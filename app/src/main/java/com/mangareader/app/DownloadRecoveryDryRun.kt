@@ -1,8 +1,8 @@
 package com.mangareader.app
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.content.ClipData
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
@@ -10,11 +10,14 @@ import java.io.File
 
 internal enum class DownloadRecoveryDisposition(val label: String) {
     EXACT_MARKER_MATCH("Exact chapter marker match"),
+    EXACT_PATH_INDEX_MATCH("Exact download path index match"),
     UNIQUE_PATH_MATCH("Unique source/series/chapter path match"),
     AMBIGUOUS("Ambiguous metadata match"),
     AMBIGUOUS_MULTIPLE_FOLDERS("One chapter matches multiple folders"),
     EXISTING_MAPPING_CONFLICT("Existing path mapping points elsewhere"),
     MARKER_OWNER_PATH_CONFLICT("Chapter marker conflicts with source/series folder names"),
+    MARKER_PATH_INDEX_CONFLICT("Chapter marker conflicts with the path index entry for this folder"),
+    PATH_INDEX_OWNER_UNRESOLVED("Path index chapter has no unique source/series owner"),
     DUPLICATE_MARKER("The same chapter marker appears in multiple folders"),
     INVALID_MARKER("Chapter marker exists but is empty or unreadable"),
     UNKNOWN_MARKER("Chapter marker has no matching cached identity"),
@@ -30,7 +33,66 @@ internal data class DownloadRecoveryCandidate(
     val sourceNames: Set<String>,
     val seriesTitles: Set<String>,
     val chapterNames: Set<String>,
+    val evidenceSources: Set<String> = setOf("download metadata"),
 )
+
+internal data class DownloadPathIndexSnapshot(
+    val fileExists: Boolean,
+    val readable: Boolean,
+    val sources: Map<String, String>,
+    val series: Map<String, String>,
+    val chapters: Map<String, String>,
+    val invalidChapterIds: Set<String> = emptySet(),
+    val loadedFromBackup: Boolean = false,
+)
+
+internal data class DownloadPathIndexCandidateSet(
+    val candidates: List<DownloadRecoveryCandidate>,
+    val unresolvedChapterIds: Set<String>,
+)
+
+/**
+ * Resolve source and series ownership using the same unique-folder rule as
+ * DownloadPaths.recoverIdentity(), but against an immutable file snapshot.
+ */
+internal fun resolveDownloadPathIndexCandidates(
+    snapshot: DownloadPathIndexSnapshot,
+): DownloadPathIndexCandidateSet {
+    if (!snapshot.readable) {
+        return DownloadPathIndexCandidateSet(emptyList(), snapshot.invalidChapterIds)
+    }
+    val candidates = mutableListOf<DownloadRecoveryCandidate>()
+    val unresolved = snapshot.invalidChapterIds.toMutableSet()
+    snapshot.chapters.forEach { (chapterId, path) ->
+        val segments = path.split('/')
+        if (chapterId.isBlank() || segments.size != 3) {
+            unresolved += chapterId
+            return@forEach
+        }
+        val sourceId = uniqueDownloadFolderOwner(snapshot.sources, segments[0])
+        if (sourceId == null) {
+            unresolved += chapterId
+            return@forEach
+        }
+        val seriesPrefix = "$sourceId|"
+        val seriesKey = uniqueDownloadFolderOwner(snapshot.series, segments[1], seriesPrefix)
+        val seriesId = seriesKey?.removePrefix(seriesPrefix)?.takeIf { it.isNotBlank() }
+        if (seriesId == null) {
+            unresolved += chapterId
+            return@forEach
+        }
+        candidates += DownloadRecoveryCandidate(
+            sourceId = sourceId,
+            seriesId = seriesId,
+            chapterId = chapterId,
+            sourceNames = setOf(segments[0]),
+            seriesTitles = setOf(segments[1]),
+            chapterNames = setOf(segments[2]),
+            evidenceSources = setOf("download_paths.json"),
+        )
+    }
+    return DownloadPathIndexCandidateSet(candidates, unresolved)
+}
 
 internal data class DownloadRecoveryTarget(
     val path: String,
@@ -52,12 +114,21 @@ internal data class DownloadRecoveryDryRunReport(
     val indexReadable: Boolean,
     val pathMapAvailable: Boolean,
     val entries: List<DownloadRecoveryDryRunEntry>,
+    val pathIndexFileExists: Boolean = false,
+    val pathIndexReadable: Boolean = false,
+    val pathIndexSourceMappings: Int = 0,
+    val pathIndexSeriesMappings: Int = 0,
+    val pathIndexChapterMappings: Int = 0,
+    val pathIndexResolvedOwners: Int = 0,
+    val pathIndexUnresolvedOwners: Int = 0,
+    val pathIndexLoadedFromBackup: Boolean = false,
 ) {
     fun count(disposition: DownloadRecoveryDisposition): Int =
         entries.count { it.disposition == disposition }
 
     val proposedCount: Int
         get() = count(DownloadRecoveryDisposition.EXACT_MARKER_MATCH) +
+            count(DownloadRecoveryDisposition.EXACT_PATH_INDEX_MATCH) +
             count(DownloadRecoveryDisposition.UNIQUE_PATH_MATCH)
 
     val reviewCount: Int
@@ -72,6 +143,15 @@ internal fun analyzeDownloadRecoveryTargets(
     markerCounts: Map<String, Int>,
     indexReadable: Boolean,
     pathMapAvailable: Boolean,
+    pathIndexUnresolvedIds: Set<String> = emptySet(),
+    pathIndexFileExists: Boolean = false,
+    pathIndexReadable: Boolean = false,
+    pathIndexSourceMappings: Int = 0,
+    pathIndexSeriesMappings: Int = 0,
+    pathIndexChapterMappings: Int = 0,
+    pathIndexResolvedOwners: Int = 0,
+    pathIndexUnresolvedOwners: Int = 0,
+    pathIndexLoadedFromBackup: Boolean = false,
 ): DownloadRecoveryDryRunReport {
     fun matches(actual: String, names: Set<String>, owner: String, fallback: String): Boolean =
         names.filter { it.isNotBlank() }.any { raw ->
@@ -92,9 +172,11 @@ internal fun analyzeDownloadRecoveryTargets(
     fun chapterMatches(segment: String, candidate: DownloadRecoveryCandidate) =
         matches(segment, candidate.chapterNames, candidate.chapterId, "Chapter")
 
+    val idsByPath = existingPaths.entries.groupBy({ it.value }, { it.key })
     val initial = targets.map { target ->
         val segments = target.relativePath?.split('/')?.filter { it.isNotBlank() }.orEmpty()
         val marker = target.markerId
+        val mappedIdsAtPath = target.relativePath?.let { idsByPath[it] }.orEmpty()
         val result = when {
             target.markerPresent && marker.isNullOrBlank() ->
                 DownloadRecoveryDryRunEntry(
@@ -106,12 +188,23 @@ internal fun analyzeDownloadRecoveryTargets(
                     target, DownloadRecoveryDisposition.DUPLICATE_MARKER,
                     evidence = "The same chapter ID marker is present in more than one audited folder.",
                 )
+            marker != null && marker in pathIndexUnresolvedIds ->
+                DownloadRecoveryDryRunEntry(
+                    target, DownloadRecoveryDisposition.PATH_INDEX_OWNER_UNRESOLVED,
+                    candidates.singleOrNull { it.chapterId == marker },
+                    "The marker ID exists in download_paths.json, but its source or source-qualified series folder does not have a unique owner.",
+                )
+            marker != null && mappedIdsAtPath.any { it != marker } ->
+                DownloadRecoveryDryRunEntry(
+                    target, DownloadRecoveryDisposition.MARKER_PATH_INDEX_CONFLICT,
+                    evidence = "The physical folder is mapped to a different chapter ID in download_paths.json: ${mappedIdsAtPath.filter { it != marker }.sorted().joinToString()}.",
+                )
             marker != null -> {
                 val exact = candidates.filter { it.chapterId == marker }
                 if (exact.isEmpty()) {
                     DownloadRecoveryDryRunEntry(
                         target, DownloadRecoveryDisposition.UNKNOWN_MARKER,
-                        evidence = "The marker ID is not present in the readable download index or cached chapter lists.",
+                        evidence = "The marker ID is absent from downloads_index.json, download_paths.json and the retained source-qualified chapter caches.",
                     )
                 } else {
                     val ownerMatches = if (segments.size >= 2) exact.filter { candidate ->
@@ -130,8 +223,8 @@ internal fun analyzeDownloadRecoveryTargets(
                     } else {
                         val candidate = selected.single()
                         val ownerPathMismatch = segments.size >= 2 &&
-                            !sourceMatches(segments[0], candidate) ||
-                            (segments.size >= 2 && !seriesMatches(segments[1], candidate))
+                            (!sourceMatches(segments[0], candidate) ||
+                                !seriesMatches(segments[1], candidate))
                         val mapped = existingPaths[candidate.chapterId]
                         when {
                             ownerPathMismatch ->
@@ -150,10 +243,50 @@ internal fun analyzeDownloadRecoveryTargets(
                             else -> DownloadRecoveryDryRunEntry(
                                 target, DownloadRecoveryDisposition.EXACT_MARKER_MATCH,
                                 candidate,
-                                "Unique exact chapter ID marker matched source and series metadata.",
+                                if ("download_paths.json" in candidate.evidenceSources && mapped == target.relativePath) {
+                                    "Unique chapter marker, source owner, series owner and physical path all match download_paths.json."
+                                } else {
+                                    "Unique exact chapter ID marker matched retained source and series metadata."
+                                },
                             )
                         }
                     }
+                }
+            }
+            target.relativePath != null && mappedIdsAtPath.size > 1 ->
+                DownloadRecoveryDryRunEntry(
+                    target, DownloadRecoveryDisposition.AMBIGUOUS,
+                    evidence = "Multiple chapter IDs in download_paths.json claim the same physical folder.",
+                )
+            target.relativePath != null && mappedIdsAtPath.any { it in pathIndexUnresolvedIds } ->
+                DownloadRecoveryDryRunEntry(
+                    target, DownloadRecoveryDisposition.PATH_INDEX_OWNER_UNRESOLVED,
+                    evidence = "download_paths.json maps this physical folder, but at least one mapped chapter has no unique source/series owner.",
+                )
+            target.relativePath != null && mappedIdsAtPath.isNotEmpty() -> {
+                val pathCandidates = candidates.filter {
+                    it.chapterId in mappedIdsAtPath &&
+                        sourceMatches(segments.getOrNull(0).orEmpty(), it) &&
+                        seriesMatches(segments.getOrNull(1).orEmpty(), it) &&
+                        chapterMatches(segments.getOrNull(2).orEmpty(), it)
+                }.distinctBy { Triple(it.sourceId, it.seriesId, it.chapterId) }
+                when {
+                    pathCandidates.size == 1 ->
+                        DownloadRecoveryDryRunEntry(
+                            target, DownloadRecoveryDisposition.EXACT_PATH_INDEX_MATCH,
+                            pathCandidates.single(),
+                            "The source-qualified path index maps this exact physical folder to one chapter identity; no chapter marker is present.",
+                        )
+                    pathCandidates.size > 1 ->
+                        DownloadRecoveryDryRunEntry(
+                            target, DownloadRecoveryDisposition.AMBIGUOUS,
+                            evidence = "Multiple source-qualified chapter identities claim this physical folder.",
+                        )
+                    else ->
+                        DownloadRecoveryDryRunEntry(
+                            target, DownloadRecoveryDisposition.PATH_INDEX_OWNER_UNRESOLVED,
+                            evidence = "download_paths.json maps this physical folder, but the source/series ownership could not be resolved uniquely.",
+                        )
                 }
             }
             segments.size != 3 ->
@@ -206,6 +339,7 @@ internal fun analyzeDownloadRecoveryTargets(
     val proposedOwners = initial.mapNotNull { entry ->
         val candidate = entry.candidate ?: return@mapNotNull null
         if (entry.disposition != DownloadRecoveryDisposition.EXACT_MARKER_MATCH &&
+            entry.disposition != DownloadRecoveryDisposition.EXACT_PATH_INDEX_MATCH &&
             entry.disposition != DownloadRecoveryDisposition.UNIQUE_PATH_MATCH
         ) return@mapNotNull null
         Triple(candidate.sourceId, candidate.seriesId, candidate.chapterId)
@@ -216,13 +350,26 @@ internal fun analyzeDownloadRecoveryTargets(
         if (candidate != null &&
             Triple(candidate.sourceId, candidate.seriesId, candidate.chapterId) in duplicateOwners &&
             (entry.disposition == DownloadRecoveryDisposition.EXACT_MARKER_MATCH ||
+                entry.disposition == DownloadRecoveryDisposition.EXACT_PATH_INDEX_MATCH ||
                 entry.disposition == DownloadRecoveryDisposition.UNIQUE_PATH_MATCH)
         ) entry.copy(
             disposition = DownloadRecoveryDisposition.AMBIGUOUS_MULTIPLE_FOLDERS,
             evidence = "The same source/series/chapter identity matches multiple physical folders.",
         ) else entry
     }
-    return DownloadRecoveryDryRunReport(indexReadable, pathMapAvailable, final)
+    return DownloadRecoveryDryRunReport(
+        indexReadable = indexReadable,
+        pathMapAvailable = pathMapAvailable,
+        entries = final,
+        pathIndexFileExists = pathIndexFileExists,
+        pathIndexReadable = pathIndexReadable,
+        pathIndexSourceMappings = pathIndexSourceMappings,
+        pathIndexSeriesMappings = pathIndexSeriesMappings,
+        pathIndexChapterMappings = pathIndexChapterMappings,
+        pathIndexResolvedOwners = pathIndexResolvedOwners,
+        pathIndexUnresolvedOwners = pathIndexUnresolvedOwners,
+        pathIndexLoadedFromBackup = pathIndexLoadedFromBackup,
+    )
 }
 
 /** Read the index without AtomicFile.openRead(), which may repair a backup file. */
@@ -247,6 +394,65 @@ private fun readDownloadIndexReadOnly(context: Context): Pair<Boolean, List<Down
             )
         }
     }.fold({ true to it }, { false to emptyList() })
+
+/**
+ * Read all three identity maps from download_paths.json without invoking
+ * DownloadPaths.load(), rebuild(), or AtomicFile.openRead().
+ */
+private fun readDownloadPathIndexReadOnly(context: Context): DownloadPathIndexSnapshot {
+    val base = File(context.applicationContext.filesDir, "download_paths.json")
+    val files = listOf(base, File(base.path + ".bak")).filter { it.isFile }
+    if (files.isEmpty()) {
+        return DownloadPathIndexSnapshot(false, false, emptyMap(), emptyMap(), emptyMap())
+    }
+    for (file in files) {
+        val root = runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrNull() ?: continue
+        val sources = readSafeFolderMap(root.optJSONObject("sources"), chapterPaths = false)
+        val series = readSafeFolderMap(root.optJSONObject("series"), chapterPaths = false)
+            .filterKeys { key ->
+                val separator = key.indexOf('|')
+                separator > 0 && separator < key.lastIndex
+            }
+        val invalidChapterIds = mutableSetOf<String>()
+        val chapters = readSafeFolderMap(
+            root.optJSONObject("chapters"),
+            chapterPaths = true,
+            invalidKeys = invalidChapterIds,
+        )
+        return DownloadPathIndexSnapshot(
+            fileExists = true,
+            readable = true,
+            sources = sources,
+            series = series,
+            chapters = chapters,
+            invalidChapterIds = invalidChapterIds,
+            loadedFromBackup = file.name.endsWith(".bak"),
+        )
+    }
+    return DownloadPathIndexSnapshot(true, false, emptyMap(), emptyMap(), emptyMap())
+}
+
+private fun readSafeFolderMap(
+    obj: JSONObject?,
+    chapterPaths: Boolean,
+    invalidKeys: MutableSet<String> = mutableSetOf(),
+): Map<String, String> {
+    if (obj == null) return emptyMap()
+    val result = linkedMapOf<String, String>()
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val value = obj.optString(key)
+        val valid = if (chapterPaths) isSafeStoredChapterPath(value)
+        else isSafeStoredDownloadFolder(value)
+        if (key.isBlank() || !valid) {
+            if (chapterPaths && key.isNotBlank()) invalidKeys += key
+            continue
+        }
+        result[key] = value
+    }
+    return result
+}
 
 /** Read a chapter cache without creating directories or asking AtomicFile to repair backups. */
 private fun readChapterCacheReadOnly(
@@ -325,10 +531,21 @@ internal fun buildDownloadRecoveryDryRun(
 ): DownloadRecoveryDryRunReport {
     val app = context.applicationContext
     val (indexReadable, records) = readDownloadIndexReadOnly(app)
+    val pathIndex = readDownloadPathIndexReadOnly(app)
+    val pathIndexCandidates = resolveDownloadPathIndexCandidates(pathIndex)
+    val inMemoryPaths = DownloadPaths.snapshotForAudit()
+    val existingPaths = if (pathIndex.readable) pathIndex.chapters else inMemoryPaths.orEmpty()
+    val pathMapAvailable = pathIndex.readable || inMemoryPaths != null
+
     val library = Library.list(app)
     val sourceNames = SourceNames.all(app)
     val legacyCacheReadable = library.groupingBy { it.seriesId }.eachCount()
     val candidateRows = mutableListOf<DownloadRecoveryCandidate>()
+    candidateRows += pathIndexCandidates.candidates.map { candidate ->
+        candidate.copy(
+            sourceNames = candidate.sourceNames + setOfNotNull(sourceNames[candidate.sourceId]),
+        )
+    }
     records.filter {
         it.chapterId.isNotBlank() && it.sourceId.isNotBlank() && it.seriesId.isNotBlank()
     }.forEach { record ->
@@ -337,6 +554,7 @@ internal fun buildDownloadRecoveryDryRun(
             setOfNotNull(sourceNames[record.sourceId]),
             setOf(record.title).filter { it.isNotBlank() }.toSet(),
             setOf(record.chapterName).filter { it.isNotBlank() }.toSet(),
+            setOf("downloads_index.json"),
         )
     }
     library.forEach { entry ->
@@ -350,6 +568,7 @@ internal fun buildDownloadRecoveryDryRun(
                     setOfNotNull(sourceNames[entry.sourceId]),
                     setOf(entry.title).filter { it.isNotBlank() }.toSet(),
                     setOf(chapter.name).filter { it.isNotBlank() }.toSet(),
+                    setOf("source-qualified chapter cache"),
                 )
             }
         }
@@ -362,6 +581,7 @@ internal fun buildDownloadRecoveryDryRun(
             values.flatMapTo(mutableSetOf()) { it.sourceNames },
             values.flatMapTo(mutableSetOf()) { it.seriesTitles },
             values.flatMapTo(mutableSetOf()) { it.chapterNames },
+            values.flatMapTo(mutableSetOf()) { it.evidenceSources },
         )
     }
     val allMarkers = audit.folders.mapNotNull { folder ->
@@ -380,14 +600,22 @@ internal fun buildDownloadRecoveryDryRun(
             marker.second,
         )
     }
-    val pathMap = DownloadPaths.snapshotForAudit()
     return analyzeDownloadRecoveryTargets(
         targets = targets,
         candidates = candidates,
-        existingPaths = pathMap.orEmpty(),
+        existingPaths = existingPaths,
         markerCounts = allMarkers,
         indexReadable = indexReadable,
-        pathMapAvailable = pathMap != null,
+        pathMapAvailable = pathMapAvailable,
+        pathIndexUnresolvedIds = pathIndexCandidates.unresolvedChapterIds,
+        pathIndexFileExists = pathIndex.fileExists,
+        pathIndexReadable = pathIndex.readable,
+        pathIndexSourceMappings = pathIndex.sources.size,
+        pathIndexSeriesMappings = pathIndex.series.size,
+        pathIndexChapterMappings = pathIndex.chapters.size + pathIndex.invalidChapterIds.size,
+        pathIndexResolvedOwners = pathIndexCandidates.candidates.size,
+        pathIndexUnresolvedOwners = pathIndexCandidates.unresolvedChapterIds.size,
+        pathIndexLoadedFromBackup = pathIndex.loadedFromBackup,
     )
 }
 
@@ -397,8 +625,16 @@ internal fun DownloadRecoveryDryRunReport.toPlainText(): String = buildString {
     appendLine("Complete unlinked folders analyzed: ${entries.size}")
     appendLine("Potentially recoverable by exact evidence: $proposedCount")
     appendLine("Needs review / ambiguous: $reviewCount")
-    appendLine("Index readable: $indexReadable")
-    appendLine("Path map available: $pathMapAvailable")
+    appendLine("downloads_index.json readable: $indexReadable")
+    appendLine("In-memory path map available: $pathMapAvailable")
+    appendLine("download_paths.json exists: $pathIndexFileExists")
+    appendLine("download_paths.json readable: $pathIndexReadable")
+    appendLine("Path index loaded from backup: $pathIndexLoadedFromBackup")
+    appendLine("Path index source mappings: $pathIndexSourceMappings")
+    appendLine("Path index series mappings: $pathIndexSeriesMappings")
+    appendLine("Path index chapter mappings: $pathIndexChapterMappings")
+    appendLine("Path index identities resolved: $pathIndexResolvedOwners")
+    appendLine("Path index identities unresolved: $pathIndexUnresolvedOwners")
     appendLine()
     DownloadRecoveryDisposition.values().forEach { disposition ->
         appendLine("${disposition.label}: ${count(disposition)}")
@@ -420,6 +656,7 @@ internal fun DownloadRecoveryDryRunReport.toPlainText(): String = buildString {
             appendLine("   Candidate source names: ${candidate.sourceNames.sorted().joinToString(" | ")}")
             appendLine("   Candidate series titles: ${candidate.seriesTitles.sorted().joinToString(" | ")}")
             appendLine("   Candidate chapter names: ${candidate.chapterNames.sorted().joinToString(" | ")}")
+            appendLine("   Candidate evidence sources: ${candidate.evidenceSources.sorted().joinToString(" | ")}")
         }
         appendLine("   Evidence: ${entry.evidence}")
     }

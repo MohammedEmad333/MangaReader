@@ -28,9 +28,11 @@ class DownloadRecoveryDryRunTest {
         candidates: List<DownloadRecoveryCandidate> = listOf(candidate),
         paths: Map<String, String> = emptyMap(),
         markerCounts: Map<String, Int> = emptyMap(),
+        unresolved: Set<String> = emptySet(),
     ) = analyzeDownloadRecoveryTargets(
         targets, candidates, paths, markerCounts,
         indexReadable = true, pathMapAvailable = true,
+        pathIndexUnresolvedIds = unresolved,
     )
 
     @Test fun exactUniqueMarkerIsTheStrongestMatch() {
@@ -39,6 +41,122 @@ class DownloadRecoveryDryRunTest {
         assertEquals(DownloadRecoveryDisposition.EXACT_MARKER_MATCH, entry.disposition)
         assertEquals("chapter-id", entry.candidate?.chapterId)
         assertEquals(1, report.proposedCount)
+    }
+
+    @Test fun pathIndexRecoversMarkerIdentityWithoutDownloadIndexOrChapterCache() {
+        val snapshot = DownloadPathIndexSnapshot(
+            fileExists = true,
+            readable = true,
+            sources = mapOf("source-id" to "Source"),
+            series = mapOf("source-id|series-id" to "Series"),
+            chapters = mapOf("chapter-id" to "Source/Series/Chapter 1"),
+        )
+        val resolved = resolveDownloadPathIndexCandidates(snapshot)
+        assertEquals(1, resolved.candidates.size)
+        val candidate = resolved.candidates.single()
+        assertEquals("source-id", candidate.sourceId)
+        assertEquals("series-id", candidate.seriesId)
+        assertEquals("chapter-id", candidate.chapterId)
+        val report = analyze(
+            listOf(target(markerPresent = true, markerId = "chapter-id")),
+            candidates = resolved.candidates,
+            paths = snapshot.chapters,
+        )
+        assertEquals(DownloadRecoveryDisposition.EXACT_MARKER_MATCH, report.entries.single().disposition)
+        assertTrue(report.entries.single().evidence.contains("download_paths.json"))
+    }
+
+    @Test fun duplicateSourceOrSeriesFolderOwnersRemainUnresolved() {
+        val duplicateSource = resolveDownloadPathIndexCandidates(
+            DownloadPathIndexSnapshot(
+                true, true,
+                mapOf("source-a" to "Source", "source-b" to "Source"),
+                mapOf("source-a|series-id" to "Series"),
+                mapOf("chapter-id" to "Source/Series/Chapter 1"),
+            ),
+        )
+        assertTrue(duplicateSource.candidates.isEmpty())
+        assertEquals(setOf("chapter-id"), duplicateSource.unresolvedChapterIds)
+
+        val duplicateSeries = resolveDownloadPathIndexCandidates(
+            DownloadPathIndexSnapshot(
+                true, true,
+                mapOf("source-id" to "Source"),
+                mapOf("source-id|series-a" to "Series", "source-id|series-b" to "Series"),
+                mapOf("chapter-id" to "Source/Series/Chapter 1"),
+            ),
+        )
+        assertTrue(duplicateSeries.candidates.isEmpty())
+        assertEquals(setOf("chapter-id"), duplicateSeries.unresolvedChapterIds)
+    }
+
+    @Test fun unresolvedPathIndexOwnerBlocksAWeakerCacheOnlyGuess() {
+        val report = analyze(
+            listOf(target(markerPresent = true, markerId = "chapter-id")),
+            candidates = listOf(candidate),
+            unresolved = setOf("chapter-id"),
+        )
+        assertEquals(DownloadRecoveryDisposition.PATH_INDEX_OWNER_UNRESOLVED, report.entries.single().disposition)
+        assertEquals(0, report.proposedCount)
+    }
+
+    @Test fun pathIndexMappingToAnotherPathBlocksAnExactMarkerMatch() {
+        val report = analyze(
+            listOf(target(markerPresent = true, markerId = "chapter-id")),
+            paths = mapOf("chapter-id" to "Source/Series/Older chapter folder"),
+        )
+        assertEquals(DownloadRecoveryDisposition.EXISTING_MAPPING_CONFLICT, report.entries.single().disposition)
+    }
+
+    @Test fun markerConflictingWithAnotherIdentityMappedToTheSameFolderIsBlocked() {
+        val report = analyze(
+            listOf(target(markerPresent = true, markerId = "chapter-id")),
+            paths = mapOf(
+                "chapter-id" to "Source/Series/Chapter 1",
+                "different-id" to "Source/Series/Chapter 1",
+            ),
+        )
+        assertEquals(DownloadRecoveryDisposition.MARKER_PATH_INDEX_CONFLICT, report.entries.single().disposition)
+    }
+
+    @Test fun exactPathIndexMatchCanRecoverAFolderWithoutMarker() {
+        val snapshot = DownloadPathIndexSnapshot(
+            true, true,
+            mapOf("source-id" to "Source"),
+            mapOf("source-id|series-id" to "Series"),
+            mapOf("chapter-id" to "Source/Series/Chapter 1"),
+        )
+        val resolved = resolveDownloadPathIndexCandidates(snapshot)
+        val report = analyze(
+            listOf(target()),
+            candidates = resolved.candidates,
+            paths = snapshot.chapters,
+        )
+        assertEquals(DownloadRecoveryDisposition.EXACT_PATH_INDEX_MATCH, report.entries.single().disposition)
+        assertEquals(1, report.proposedCount)
+    }
+
+    @Test fun pathIndexResolvesHundredsOfIdentitiesWithoutCachedCandidates() {
+        val targets = (0 until 306).map { index ->
+            target(
+                path = "/downloads/Source/Series/Chapter $index",
+                relative = "Source/Series/Chapter $index",
+                markerPresent = true,
+                markerId = "chapter-$index",
+            )
+        }
+        val snapshot = DownloadPathIndexSnapshot(
+            true, true,
+            mapOf("source-id" to "Source"),
+            mapOf("source-id|series-id" to "Series"),
+            targets.associate { it.markerId!! to it.relativePath!! },
+        )
+        val resolved = resolveDownloadPathIndexCandidates(snapshot)
+        val report = analyze(targets, resolved.candidates, snapshot.chapters)
+        assertEquals(306, resolved.candidates.size)
+        assertEquals(306, report.count(DownloadRecoveryDisposition.EXACT_MARKER_MATCH))
+        assertEquals(306, report.proposedCount)
+        assertEquals(0, report.reviewCount)
     }
 
     @Test fun duplicateAndInvalidMarkersAreNeverProposed() {
@@ -150,6 +268,7 @@ class DownloadRecoveryDryRunTest {
         assertEquals(306, report.entries.size)
         assertTrue(text.contains("Complete unlinked folders analyzed: 306"))
         assertTrue(text.contains("READ ONLY"))
+        assertTrue(text.contains("download_paths.json readable"))
         assertTrue(text.contains("Chapter 0"))
         assertTrue(text.contains("Chapter 305"))
         assertTrue(text.contains("does not apply recovery"))

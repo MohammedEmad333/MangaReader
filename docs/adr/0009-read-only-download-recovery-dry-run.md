@@ -1,7 +1,7 @@
 # ADR 0009: Analyze unlinked downloads before applying recovery
 
 - **Date:** 2026-12-12
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
