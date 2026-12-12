@@ -44,6 +44,7 @@ internal data class DownloadPathIndexSnapshot(
     val chapters: Map<String, String>,
     val invalidChapterIds: Set<String> = emptySet(),
     val loadedFromBackup: Boolean = false,
+    val invalidChapterPathPreviews: Map<String, String> = emptyMap(),
 )
 
 internal enum class DownloadPathIndexResolutionIssue(val label: String) {
@@ -61,18 +62,25 @@ internal data class DownloadPathIndexResolutionDiagnostic(
     val sourceId: String? = null,
     val matchingSourceIds: List<String> = emptyList(),
     val matchingSeriesIds: List<String> = emptyList(),
+    val invalidChapterPathPreview: String? = null,
 ) {
-    fun describe(): String = when (issue) {
-        DownloadPathIndexResolutionIssue.INVALID_CHAPTER_PATH ->
-            "The chapter ID is mapped to an unsafe or malformed three-segment path in download_paths.json."
-        DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING ->
-            "No source mapping in download_paths.json owns source folder '${sourceFolder.orEmpty()}'."
-        DownloadPathIndexResolutionIssue.SOURCE_OWNER_AMBIGUOUS ->
-            "Source folder '${sourceFolder.orEmpty()}' is claimed by multiple source IDs: ${matchingSourceIds.sorted().joinToString()}."
-        DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING ->
-            "Source ID '${sourceId.orEmpty()}' has no source-qualified series mapping for folder '${seriesFolder.orEmpty()}'."
-        DownloadPathIndexResolutionIssue.SERIES_OWNER_AMBIGUOUS ->
-            "Series folder '${seriesFolder.orEmpty()}' under source ID '${sourceId.orEmpty()}' is claimed by multiple series IDs: ${matchingSeriesIds.sorted().joinToString()}."
+    fun describe(): String {
+        val safePathPreview = invalidChapterPathPreview
+            ?.filter { it.code >= 32 && it.code != 127 }
+            ?.take(240)
+        return when (issue) {
+            DownloadPathIndexResolutionIssue.INVALID_CHAPTER_PATH ->
+                "The chapter ID is mapped to an unsafe or malformed three-segment path in download_paths.json." +
+                    safePathPreview?.let { " Stored path preview: '$it'." }.orEmpty()
+            DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING ->
+                "No source mapping in download_paths.json owns source folder '${sourceFolder.orEmpty()}'."
+            DownloadPathIndexResolutionIssue.SOURCE_OWNER_AMBIGUOUS ->
+                "Source folder '${sourceFolder.orEmpty()}' is claimed by multiple source IDs: ${matchingSourceIds.sorted().joinToString()}."
+            DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING ->
+                "Source ID '${sourceId.orEmpty()}' has no source-qualified series mapping for folder '${seriesFolder.orEmpty()}'."
+            DownloadPathIndexResolutionIssue.SERIES_OWNER_AMBIGUOUS ->
+                "Series folder '${seriesFolder.orEmpty()}' under source ID '${sourceId.orEmpty()}' is claimed by multiple series IDs: ${matchingSeriesIds.sorted().joinToString()}."
+        }
     }
 }
 
@@ -95,7 +103,8 @@ internal fun resolveDownloadPathIndexCandidates(
 
     snapshot.invalidChapterIds.forEach { chapterId ->
         diagnostics[chapterId] = DownloadPathIndexResolutionDiagnostic(
-            DownloadPathIndexResolutionIssue.INVALID_CHAPTER_PATH,
+            issue = DownloadPathIndexResolutionIssue.INVALID_CHAPTER_PATH,
+            invalidChapterPathPreview = snapshot.invalidChapterPathPreviews[chapterId],
         )
     }
     if (!snapshot.readable) {
@@ -110,7 +119,8 @@ internal fun resolveDownloadPathIndexCandidates(
         val segments = path.split('/')
         if (chapterId.isBlank() || !isSafeStoredChapterPath(path)) {
             diagnostics[chapterId] = DownloadPathIndexResolutionDiagnostic(
-                DownloadPathIndexResolutionIssue.INVALID_CHAPTER_PATH,
+                issue = DownloadPathIndexResolutionIssue.INVALID_CHAPTER_PATH,
+                invalidChapterPathPreview = snapshot.invalidChapterPathPreviews[chapterId] ?: path.take(240),
             )
             return@forEach
         }
@@ -510,10 +520,12 @@ private fun readDownloadPathIndexReadOnly(context: Context): DownloadPathIndexSn
                 separator > 0 && separator < key.lastIndex
             }
         val invalidChapterIds = mutableSetOf<String>()
+        val invalidChapterPathPreviews = mutableMapOf<String, String>()
         val chapters = readSafeFolderMap(
             root.optJSONObject("chapters"),
             chapterPaths = true,
             invalidKeys = invalidChapterIds,
+            invalidPathPreviews = invalidChapterPathPreviews,
         )
         return DownloadPathIndexSnapshot(
             fileExists = true,
@@ -523,6 +535,7 @@ private fun readDownloadPathIndexReadOnly(context: Context): DownloadPathIndexSn
             chapters = chapters,
             invalidChapterIds = invalidChapterIds,
             loadedFromBackup = file.name.endsWith(".bak"),
+            invalidChapterPathPreviews = invalidChapterPathPreviews,
         )
     }
     return DownloadPathIndexSnapshot(true, false, emptyMap(), emptyMap(), emptyMap())
@@ -532,6 +545,7 @@ private fun readSafeFolderMap(
     obj: JSONObject?,
     chapterPaths: Boolean,
     invalidKeys: MutableSet<String> = mutableSetOf(),
+    invalidPathPreviews: MutableMap<String, String> = mutableMapOf(),
 ): Map<String, String> {
     if (obj == null) return emptyMap()
     val result = linkedMapOf<String, String>()
@@ -542,7 +556,10 @@ private fun readSafeFolderMap(
         val valid = if (chapterPaths) isSafeStoredChapterPath(value)
         else isSafeStoredDownloadFolder(value)
         if (key.isBlank() || !valid) {
-            if (chapterPaths && key.isNotBlank()) invalidKeys += key
+            if (chapterPaths && key.isNotBlank()) {
+                invalidKeys += key
+                invalidPathPreviews[key] = value.take(240)
+            }
             continue
         }
         result[key] = value
@@ -735,6 +752,17 @@ internal fun DownloadRecoveryDryRunReport.toPlainText(): String = buildString {
     appendLine("Path index unresolved-owner reason counts:")
     DownloadPathIndexResolutionIssue.values().forEach { issue ->
         appendLine("  ${issue.label}: ${pathIndexResolutionDiagnostics.values.count { it.issue == issue }}")
+    }
+    appendLine()
+    appendLine("Detailed unresolved path-index chapter ownership")
+    if (pathIndexResolutionDiagnostics.isEmpty()) {
+        appendLine("  None")
+    } else {
+        pathIndexResolutionDiagnostics.toSortedMap().forEach { (chapterId, diagnostic) ->
+            appendLine("  Chapter ID: $chapterId")
+            appendLine("  Issue: ${diagnostic.issue.label}")
+            appendLine("  Evidence: ${diagnostic.describe()}")
+        }
     }
     appendLine()
     DownloadRecoveryDisposition.values().forEach { disposition ->
