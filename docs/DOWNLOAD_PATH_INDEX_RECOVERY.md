@@ -118,3 +118,19 @@ The analysis does not call recovery writers, create chapter markers, alter
 either download index, move/delete pages, or download anything. A match is
 only a proposal; any later recovery must re-check current page integrity and
 identity immediately before applying it. See [ADR 0009](adr/0009-read-only-download-recovery-dry-run.md).
+
+
+## Path-index owner diagnostics
+
+The recovery dry-run report distinguishes why a chapter path cannot be resolved:
+- invalid or unsafe chapter path;
+- no source mapping owns the stored source folder;
+- multiple source mappings claim the stored source folder;
+- no source-qualified series mapping exists under the uniquely resolved source;
+- multiple source-qualified series mappings claim the stored series folder.
+
+Each unresolved chapter includes its reason and relevant folder/owner IDs. The
+summary counts each reason across the complete path-index snapshot, including
+unlinked folders whose marker points to that chapter. These are diagnostic
+categories only: they do not select an owner, alter index data, write markers,
+or make a folder recoverable. The report remains read-only.
