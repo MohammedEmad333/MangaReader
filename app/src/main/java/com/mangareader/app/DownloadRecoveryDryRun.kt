@@ -46,41 +46,124 @@ internal data class DownloadPathIndexSnapshot(
     val loadedFromBackup: Boolean = false,
 )
 
+internal enum class DownloadPathIndexResolutionIssue(val label: String) {
+    INVALID_CHAPTER_PATH("Invalid or unsafe chapter path"),
+    SOURCE_OWNER_MISSING("No source owner for chapter folder"),
+    SOURCE_OWNER_AMBIGUOUS("Multiple source owners for chapter folder"),
+    SERIES_OWNER_MISSING("No source-qualified series owner for chapter folder"),
+    SERIES_OWNER_AMBIGUOUS("Multiple source-qualified series owners for chapter folder"),
+}
+
+internal data class DownloadPathIndexResolutionDiagnostic(
+    val issue: DownloadPathIndexResolutionIssue,
+    val sourceFolder: String? = null,
+    val seriesFolder: String? = null,
+    val sourceId: String? = null,
+    val matchingSourceIds: List<String> = emptyList(),
+    val matchingSeriesIds: List<String> = emptyList(),
+) {
+    fun describe(): String = when (issue) {
+        DownloadPathIndexResolutionIssue.INVALID_CHAPTER_PATH ->
+            "The chapter ID is mapped to an unsafe or malformed three-segment path in download_paths.json."
+        DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING ->
+            "No source mapping in download_paths.json owns source folder '${sourceFolder.orEmpty()}'."
+        DownloadPathIndexResolutionIssue.SOURCE_OWNER_AMBIGUOUS ->
+            "Source folder '${sourceFolder.orEmpty()}' is claimed by multiple source IDs: ${matchingSourceIds.sorted().joinToString()}."
+        DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING ->
+            "Source ID '${sourceId.orEmpty()}' has no source-qualified series mapping for folder '${seriesFolder.orEmpty()}'."
+        DownloadPathIndexResolutionIssue.SERIES_OWNER_AMBIGUOUS ->
+            "Series folder '${seriesFolder.orEmpty()}' under source ID '${sourceId.orEmpty()}' is claimed by multiple series IDs: ${matchingSeriesIds.sorted().joinToString()}."
+    }
+}
+
 internal data class DownloadPathIndexCandidateSet(
     val candidates: List<DownloadRecoveryCandidate>,
     val unresolvedChapterIds: Set<String>,
+    val diagnosticsByChapterId: Map<String, DownloadPathIndexResolutionDiagnostic> = emptyMap(),
 )
 
 /**
- * Resolve source and series ownership using the same unique-folder rule as
- * DownloadPaths.recoverIdentity(), but against an immutable file snapshot.
+ * Resolve source and series ownership using the same exact-folder uniqueness
+ * rule as DownloadPaths.recoverIdentity(), while preserving why a lookup fails.
+ * This operates only on an immutable file snapshot.
  */
 internal fun resolveDownloadPathIndexCandidates(
     snapshot: DownloadPathIndexSnapshot,
 ): DownloadPathIndexCandidateSet {
-    if (!snapshot.readable) {
-        return DownloadPathIndexCandidateSet(emptyList(), snapshot.invalidChapterIds)
-    }
     val candidates = mutableListOf<DownloadRecoveryCandidate>()
-    val unresolved = snapshot.invalidChapterIds.toMutableSet()
+    val diagnostics = linkedMapOf<String, DownloadPathIndexResolutionDiagnostic>()
+
+    snapshot.invalidChapterIds.forEach { chapterId ->
+        diagnostics[chapterId] = DownloadPathIndexResolutionDiagnostic(
+            DownloadPathIndexResolutionIssue.INVALID_CHAPTER_PATH,
+        )
+    }
+    if (!snapshot.readable) {
+        return DownloadPathIndexCandidateSet(
+            emptyList(),
+            diagnostics.keys,
+            diagnostics,
+        )
+    }
+
     snapshot.chapters.forEach { (chapterId, path) ->
         val segments = path.split('/')
-        if (chapterId.isBlank() || segments.size != 3) {
-            unresolved += chapterId
+        if (chapterId.isBlank() || !isSafeStoredChapterPath(path)) {
+            diagnostics[chapterId] = DownloadPathIndexResolutionDiagnostic(
+                DownloadPathIndexResolutionIssue.INVALID_CHAPTER_PATH,
+            )
             return@forEach
         }
-        val sourceId = uniqueDownloadFolderOwner(snapshot.sources, segments[0])
-        if (sourceId == null) {
-            unresolved += chapterId
+
+        val sourceOwners = snapshot.sources.entries.filter { (sourceId, folder) ->
+            sourceId.isNotBlank() && folder == segments[0]
+        }
+        if (sourceOwners.isEmpty()) {
+            diagnostics[chapterId] = DownloadPathIndexResolutionDiagnostic(
+                issue = DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING,
+                sourceFolder = segments[0],
+                seriesFolder = segments[1],
+            )
             return@forEach
         }
+        if (sourceOwners.size > 1) {
+            diagnostics[chapterId] = DownloadPathIndexResolutionDiagnostic(
+                issue = DownloadPathIndexResolutionIssue.SOURCE_OWNER_AMBIGUOUS,
+                sourceFolder = segments[0],
+                seriesFolder = segments[1],
+                matchingSourceIds = sourceOwners.map { it.key }.sorted(),
+            )
+            return@forEach
+        }
+
+        val sourceId = sourceOwners.single().key
         val seriesPrefix = "$sourceId|"
-        val seriesKey = uniqueDownloadFolderOwner(snapshot.series, segments[1], seriesPrefix)
-        val seriesId = seriesKey?.removePrefix(seriesPrefix)?.takeIf { it.isNotBlank() }
-        if (seriesId == null) {
-            unresolved += chapterId
+        val seriesOwners = snapshot.series.entries.filter { (key, folder) ->
+            key.startsWith(seriesPrefix) &&
+                key.removePrefix(seriesPrefix).isNotBlank() &&
+                folder == segments[1]
+        }
+        if (seriesOwners.isEmpty()) {
+            diagnostics[chapterId] = DownloadPathIndexResolutionDiagnostic(
+                issue = DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING,
+                sourceFolder = segments[0],
+                seriesFolder = segments[1],
+                sourceId = sourceId,
+            )
             return@forEach
         }
+        if (seriesOwners.size > 1) {
+            diagnostics[chapterId] = DownloadPathIndexResolutionDiagnostic(
+                issue = DownloadPathIndexResolutionIssue.SERIES_OWNER_AMBIGUOUS,
+                sourceFolder = segments[0],
+                seriesFolder = segments[1],
+                sourceId = sourceId,
+                matchingSeriesIds = seriesOwners.map { it.key.removePrefix(seriesPrefix) }.sorted(),
+            )
+            return@forEach
+        }
+
+        val seriesId = seriesOwners.single().key.removePrefix(seriesPrefix)
         candidates += DownloadRecoveryCandidate(
             sourceId = sourceId,
             seriesId = seriesId,
@@ -91,7 +174,11 @@ internal fun resolveDownloadPathIndexCandidates(
             evidenceSources = setOf("download_paths.json"),
         )
     }
-    return DownloadPathIndexCandidateSet(candidates, unresolved)
+    return DownloadPathIndexCandidateSet(
+        candidates = candidates,
+        unresolvedChapterIds = diagnostics.keys,
+        diagnosticsByChapterId = diagnostics,
+    )
 }
 
 internal data class DownloadRecoveryTarget(
@@ -122,6 +209,7 @@ internal data class DownloadRecoveryDryRunReport(
     val pathIndexResolvedOwners: Int = 0,
     val pathIndexUnresolvedOwners: Int = 0,
     val pathIndexLoadedFromBackup: Boolean = false,
+    val pathIndexResolutionDiagnostics: Map<String, DownloadPathIndexResolutionDiagnostic> = emptyMap(),
 ) {
     fun count(disposition: DownloadRecoveryDisposition): Int =
         entries.count { it.disposition == disposition }
@@ -144,6 +232,7 @@ internal fun analyzeDownloadRecoveryTargets(
     indexReadable: Boolean,
     pathMapAvailable: Boolean,
     pathIndexUnresolvedIds: Set<String> = emptySet(),
+    pathIndexDiagnostics: Map<String, DownloadPathIndexResolutionDiagnostic> = emptyMap(),
     pathIndexFileExists: Boolean = false,
     pathIndexReadable: Boolean = false,
     pathIndexSourceMappings: Int = 0,
@@ -192,7 +281,8 @@ internal fun analyzeDownloadRecoveryTargets(
                 DownloadRecoveryDryRunEntry(
                     target, DownloadRecoveryDisposition.PATH_INDEX_OWNER_UNRESOLVED,
                     candidates.singleOrNull { it.chapterId == marker },
-                    "The marker ID exists in download_paths.json, but its source or source-qualified series folder does not have a unique owner.",
+                    pathIndexDiagnostics[marker]?.describe()
+                        ?: "The marker ID exists in download_paths.json, but its source or source-qualified series folder does not have a unique owner.",
                 )
             marker != null && mappedIdsAtPath.any { it != marker } ->
                 DownloadRecoveryDryRunEntry(
@@ -261,7 +351,12 @@ internal fun analyzeDownloadRecoveryTargets(
             target.relativePath != null && mappedIdsAtPath.any { it in pathIndexUnresolvedIds } ->
                 DownloadRecoveryDryRunEntry(
                     target, DownloadRecoveryDisposition.PATH_INDEX_OWNER_UNRESOLVED,
-                    evidence = "download_paths.json maps this physical folder, but at least one mapped chapter has no unique source/series owner.",
+                    evidence = mappedIdsAtPath.mapNotNull { pathIndexDiagnostics[it] }
+                        .distinct()
+                        .joinToString("; ") { it.describe() }
+                        .ifBlank {
+                            "download_paths.json maps this physical folder, but at least one mapped chapter has no unique source/series owner."
+                        },
                 )
             target.relativePath != null && mappedIdsAtPath.isNotEmpty() -> {
                 val pathCandidates = candidates.filter {
@@ -369,6 +464,7 @@ internal fun analyzeDownloadRecoveryTargets(
         pathIndexResolvedOwners = pathIndexResolvedOwners,
         pathIndexUnresolvedOwners = pathIndexUnresolvedOwners,
         pathIndexLoadedFromBackup = pathIndexLoadedFromBackup,
+        pathIndexResolutionDiagnostics = pathIndexDiagnostics,
     )
 }
 
@@ -608,6 +704,7 @@ internal fun buildDownloadRecoveryDryRun(
         indexReadable = indexReadable,
         pathMapAvailable = pathMapAvailable,
         pathIndexUnresolvedIds = pathIndexCandidates.unresolvedChapterIds,
+        pathIndexDiagnostics = pathIndexCandidates.diagnosticsByChapterId,
         pathIndexFileExists = pathIndex.fileExists,
         pathIndexReadable = pathIndex.readable,
         pathIndexSourceMappings = pathIndex.sources.size,
@@ -635,6 +732,10 @@ internal fun DownloadRecoveryDryRunReport.toPlainText(): String = buildString {
     appendLine("Path index chapter mappings: $pathIndexChapterMappings")
     appendLine("Path index identities resolved: $pathIndexResolvedOwners")
     appendLine("Path index identities unresolved: $pathIndexUnresolvedOwners")
+    appendLine("Path index unresolved-owner reason counts:")
+    DownloadPathIndexResolutionIssue.values().forEach { issue ->
+        appendLine("  ${issue.label}: ${pathIndexResolutionDiagnostics.values.count { it.issue == issue }}")
+    }
     appendLine()
     DownloadRecoveryDisposition.values().forEach { disposition ->
         appendLine("${disposition.label}: ${count(disposition)}")
@@ -649,6 +750,12 @@ internal fun DownloadRecoveryDryRunReport.toPlainText(): String = buildString {
         appendLine("   Path: ${entry.target.path}")
         appendLine("   Relative path: ${entry.target.relativePath ?: "unknown"}")
         appendLine("   Marker ID: ${entry.target.markerId ?: if (entry.target.markerPresent) "invalid" else "absent"}")
+        entry.target.markerId?.let { markerId ->
+            pathIndexResolutionDiagnostics[markerId]?.let { diagnostic ->
+                appendLine("   Path index owner issue: ${diagnostic.issue.label}")
+                appendLine("   Path index owner evidence: ${diagnostic.describe()}")
+            }
+        }
         if (candidate != null) {
             appendLine("   Candidate source ID: ${candidate.sourceId}")
             appendLine("   Candidate series ID: ${candidate.seriesId}")
