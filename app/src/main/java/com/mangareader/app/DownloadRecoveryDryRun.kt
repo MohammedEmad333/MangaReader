@@ -14,6 +14,7 @@ internal enum class DownloadRecoveryDisposition(val label: String) {
     AMBIGUOUS("Ambiguous metadata match"),
     AMBIGUOUS_MULTIPLE_FOLDERS("One chapter matches multiple folders"),
     EXISTING_MAPPING_CONFLICT("Existing path mapping points elsewhere"),
+    MARKER_OWNER_PATH_CONFLICT("Chapter marker conflicts with source/series folder names"),
     DUPLICATE_MARKER("The same chapter marker appears in multiple folders"),
     INVALID_MARKER("Chapter marker exists but is empty or unreadable"),
     UNKNOWN_MARKER("Chapter marker has no matching cached identity"),
@@ -60,10 +61,7 @@ internal data class DownloadRecoveryDryRunReport(
             count(DownloadRecoveryDisposition.UNIQUE_PATH_MATCH)
 
     val reviewCount: Int
-        get() = entries.size - proposedCount -
-            count(DownloadRecoveryDisposition.NO_METADATA_MATCH) -
-            count(DownloadRecoveryDisposition.UNKNOWN_MARKER) -
-            count(DownloadRecoveryDisposition.UNSUPPORTED_LAYOUT)
+        get() = entries.size - proposedCount
 }
 
 /** Pure matching stage. It never writes markers, path maps, or index records. */
@@ -131,8 +129,17 @@ internal fun analyzeDownloadRecoveryTargets(
                         )
                     } else {
                         val candidate = selected.single()
+                        val ownerPathMismatch = segments.size >= 2 &&
+                            !sourceMatches(segments[0], candidate) ||
+                            (segments.size >= 2 && !seriesMatches(segments[1], candidate))
                         val mapped = existingPaths[candidate.chapterId]
                         when {
+                            ownerPathMismatch ->
+                                DownloadRecoveryDryRunEntry(
+                                    target, DownloadRecoveryDisposition.MARKER_OWNER_PATH_CONFLICT,
+                                    candidate,
+                                    "The exact chapter marker exists, but the physical source/series path does not match its cached owner.",
+                                )
                             pathMapAvailable && mapped != null &&
                                 (target.relativePath == null || mapped != target.relativePath) ->
                                 DownloadRecoveryDryRunEntry(
@@ -246,7 +253,7 @@ private fun readChapterCacheReadOnly(
     context: Context,
     sourceId: String,
     seriesId: String,
-    library: List<LibraryEntry>,
+    legacyCacheAllowed: Boolean,
 ): List<Chapter> = runCatching {
     val directory = File(context.applicationContext.filesDir, "chapterlists")
     val scoped = File(directory, "${chapterCacheScopeKey(sourceId, seriesId)}.json")
@@ -254,8 +261,8 @@ private fun readChapterCacheReadOnly(
     val file = when {
         scoped.isFile -> scoped
         File(scoped.path + ".bak").isFile -> File(scoped.path + ".bak")
-        canReadLegacyChapterCache(library, sourceId, seriesId) && legacy.isFile -> legacy
-        canReadLegacyChapterCache(library, sourceId, seriesId) && File(legacy.path + ".bak").isFile ->
+        legacyCacheAllowed && legacy.isFile -> legacy
+        legacyCacheAllowed && File(legacy.path + ".bak").isFile ->
             File(legacy.path + ".bak")
         else -> return emptyList()
     }
@@ -320,6 +327,7 @@ internal fun buildDownloadRecoveryDryRun(
     val (indexReadable, records) = readDownloadIndexReadOnly(app)
     val library = Library.list(app)
     val sourceNames = SourceNames.all(app)
+    val legacyCacheReadable = library.groupingBy { it.seriesId }.eachCount()
     val candidateRows = mutableListOf<DownloadRecoveryCandidate>()
     records.filter {
         it.chapterId.isNotBlank() && it.sourceId.isNotBlank() && it.seriesId.isNotBlank()
@@ -332,7 +340,10 @@ internal fun buildDownloadRecoveryDryRun(
         )
     }
     library.forEach { entry ->
-        readChapterCacheReadOnly(app, entry.sourceId, entry.seriesId, library).forEach { chapter ->
+        readChapterCacheReadOnly(
+            app, entry.sourceId, entry.seriesId,
+            legacyCacheReadable[entry.seriesId] == 1,
+        ).forEach { chapter ->
             if (chapter.id.isNotBlank()) {
                 candidateRows += DownloadRecoveryCandidate(
                     entry.sourceId, entry.seriesId, chapter.id,

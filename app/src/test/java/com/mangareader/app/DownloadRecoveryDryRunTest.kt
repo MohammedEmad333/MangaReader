@@ -83,6 +83,25 @@ class DownloadRecoveryDryRunTest {
         assertEquals(0, report.proposedCount)
     }
 
+    @Test fun exactMarkerWithDifferentSourceOrSeriesPathIsBlocked() {
+        val entry = analyze(
+            listOf(target(
+                path = "/downloads/Other/Series/Chapter 1",
+                relative = "Other/Series/Chapter 1",
+                markerPresent = true,
+                markerId = "chapter-id",
+            )),
+        ).entries.single()
+        assertEquals(DownloadRecoveryDisposition.MARKER_OWNER_PATH_CONFLICT, entry.disposition)
+        assertEquals(0, analyze(
+            listOf(target(
+                relative = "Other/Series/Chapter 1",
+                markerPresent = true,
+                markerId = "chapter-id",
+            )),
+        ).proposedCount)
+    }
+
     @Test fun existingPathMappingToAnotherFolderBlocksProposal() {
         val entry = analyze(
             listOf(target()),
@@ -134,5 +153,6 @@ class DownloadRecoveryDryRunTest {
         assertTrue(text.contains("Chapter 0"))
         assertTrue(text.contains("Chapter 305"))
         assertTrue(text.contains("does not apply recovery"))
+        assertEquals(306, report.reviewCount)
     }
 }
