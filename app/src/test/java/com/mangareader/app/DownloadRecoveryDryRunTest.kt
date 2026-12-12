@@ -90,6 +90,77 @@ class DownloadRecoveryDryRunTest {
         assertEquals(setOf("chapter-id"), duplicateSeries.unresolvedChapterIds)
     }
 
+    @Test fun missingSourceOwnerIsReportedSeparately() {
+        val resolved = resolveDownloadPathIndexCandidates(
+            DownloadPathIndexSnapshot(
+                true, true,
+                emptyMap(),
+                mapOf("source-id|series-id" to "Series"),
+                mapOf("chapter-id" to "Source/Series/Chapter 1"),
+            ),
+        )
+        val diagnostic = resolved.diagnosticsByChapterId.getValue("chapter-id")
+        assertEquals(DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING, diagnostic.issue)
+        assertTrue(diagnostic.describe().contains("Source"))
+    }
+
+    @Test fun duplicateSourceOwnersAreReportedWithEveryOwner() {
+        val resolved = resolveDownloadPathIndexCandidates(
+            DownloadPathIndexSnapshot(
+                true, true,
+                mapOf("source-a" to "Source", "source-b" to "Source"),
+                mapOf("source-a|series-id" to "Series"),
+                mapOf("chapter-id" to "Source/Series/Chapter 1"),
+            ),
+        )
+        val diagnostic = resolved.diagnosticsByChapterId.getValue("chapter-id")
+        assertEquals(DownloadPathIndexResolutionIssue.SOURCE_OWNER_AMBIGUOUS, diagnostic.issue)
+        assertEquals(listOf("source-a", "source-b"), diagnostic.matchingSourceIds)
+    }
+
+    @Test fun missingSeriesOwnerIsReportedAfterUniqueSourceResolution() {
+        val resolved = resolveDownloadPathIndexCandidates(
+            DownloadPathIndexSnapshot(
+                true, true,
+                mapOf("source-id" to "Source"),
+                emptyMap(),
+                mapOf("chapter-id" to "Source/Series/Chapter 1"),
+            ),
+        )
+        val diagnostic = resolved.diagnosticsByChapterId.getValue("chapter-id")
+        assertEquals(DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING, diagnostic.issue)
+        assertEquals("source-id", diagnostic.sourceId)
+    }
+
+    @Test fun duplicateSeriesOwnersAreReportedWithEverySeriesId() {
+        val resolved = resolveDownloadPathIndexCandidates(
+            DownloadPathIndexSnapshot(
+                true, true,
+                mapOf("source-id" to "Source"),
+                mapOf("source-id|series-a" to "Series", "source-id|series-b" to "Series"),
+                mapOf("chapter-id" to "Source/Series/Chapter 1"),
+            ),
+        )
+        val diagnostic = resolved.diagnosticsByChapterId.getValue("chapter-id")
+        assertEquals(DownloadPathIndexResolutionIssue.SERIES_OWNER_AMBIGUOUS, diagnostic.issue)
+        assertEquals(listOf("series-a", "series-b"), diagnostic.matchingSeriesIds)
+    }
+
+    @Test fun malformedPathIndexChapterPathHasAnExplicitDiagnostic() {
+        val resolved = resolveDownloadPathIndexCandidates(
+            DownloadPathIndexSnapshot(
+                true, true,
+                mapOf("source-id" to "Source"),
+                mapOf("source-id|series-id" to "Series"),
+                mapOf("chapter-id" to "Source/../Chapter 1"),
+            ),
+        )
+        assertEquals(
+            DownloadPathIndexResolutionIssue.INVALID_CHAPTER_PATH,
+            resolved.diagnosticsByChapterId.getValue("chapter-id").issue,
+        )
+    }
+
     @Test fun unresolvedPathIndexOwnerBlocksAWeakerCacheOnlyGuess() {
         val report = analyze(
             listOf(target(markerPresent = true, markerId = "chapter-id")),
@@ -269,6 +340,7 @@ class DownloadRecoveryDryRunTest {
         assertTrue(text.contains("Complete unlinked folders analyzed: 306"))
         assertTrue(text.contains("READ ONLY"))
         assertTrue(text.contains("download_paths.json readable"))
+        assertTrue(text.contains("Path index unresolved-owner reason counts:"))
         assertTrue(text.contains("Chapter 0"))
         assertTrue(text.contains("Chapter 305"))
         assertTrue(text.contains("does not apply recovery"))
