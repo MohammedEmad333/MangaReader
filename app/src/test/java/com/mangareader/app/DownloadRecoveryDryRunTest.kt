@@ -341,6 +341,7 @@ class DownloadRecoveryDryRunTest {
         assertTrue(text.contains("READ ONLY"))
         assertTrue(text.contains("download_paths.json readable"))
         assertTrue(text.contains("Path index unresolved-owner reason counts:"))
+        assertTrue(text.contains("Detailed unresolved path-index chapter ownership"))
         assertTrue(text.contains("Chapter 0"))
         assertTrue(text.contains("Chapter 305"))
         assertTrue(text.contains("does not apply recovery"))
