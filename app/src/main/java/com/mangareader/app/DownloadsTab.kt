@@ -236,6 +236,7 @@ internal fun DownloadsTab(
     var checkingOffline by remember { mutableStateOf(false) }
     var auditingStorage by remember { mutableStateOf(false) }
     var storageAudit by remember { mutableStateOf<DownloadStorageAudit?>(null) }
+    var recoveryDryRunBusy by remember { mutableStateOf(false) }
     var repairMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -479,6 +480,27 @@ internal fun DownloadsTab(
                 scope.launch {
                     withContext(Dispatchers.IO) { DownloadIndex.forgetRecovery(context) }
                     localTick++
+                }
+            },
+            dryRunBusy = recoveryDryRunBusy,
+            onDryRunRecovery = {
+                if (!recoveryDryRunBusy) scope.launch {
+                    recoveryDryRunBusy = true
+                    try {
+                        val report = withContext(Dispatchers.IO) {
+                            buildDownloadRecoveryDryRun(context, audit)
+                        }
+                        val file = withContext(Dispatchers.IO) {
+                            writeDownloadRecoveryDryRunFile(context, report)
+                        }
+                        shareDownloadRecoveryDryRunFile(context, file)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        repairMessage = "Recovery dry-run report could not be generated. No download files were changed."
+                    } finally {
+                        recoveryDryRunBusy = false
+                    }
                 }
             },
         )
