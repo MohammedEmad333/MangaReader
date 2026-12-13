@@ -134,3 +134,22 @@ summary counts each reason across the complete path-index snapshot, including
 unlinked folders whose marker points to that chapter. These are diagnostic
 categories only: they do not select an owner, alter index data, write markers,
 or make a folder recoverable. The report remains read-only.
+
+
+## Supplemental owner evidence
+
+When a chapter path has a missing source or source-qualified series owner, the
+read-only dry run may build a supplemental candidate from independent local
+metadata. It accepts only Tachiyomi chapter IDs with the exact numeric
+`sourceId:chapterUrl` form, a matching persisted `SourceNames` value for a
+missing source owner, and exactly one source-qualified Library entry whose
+cleaned title matches the stored series folder. A missing series owner may use
+only the source ID already uniquely resolved by the path index. Invalid paths,
+ambiguous owners, stale mappings, missing names, and multiple Library matches
+remain unresolved.
+
+Supplemental candidates are proposals only. They do not repair the path index,
+write chapter markers, or move pages. The ordinary dry-run matcher must still
+match the marker and physical folder path, and any later recovery must repeat
+page-integrity, marker-uniqueness, path, and index-revision checks immediately
+before writing. See [ADR 0012](adr/0012-supplemental-download-path-owners.md).
