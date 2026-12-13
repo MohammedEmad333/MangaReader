@@ -728,7 +728,7 @@ internal fun buildDownloadRecoveryDryRun(
         indexReadable = indexReadable,
         pathMapAvailable = pathMapAvailable,
         pathIndexUnresolvedIds = pathIndexCandidates.unresolvedChapterIds - supplementalCandidates.keys,
-        pathIndexDiagnostics = pathIndexCandidates.diagnosticsByChapterId,
+        pathIndexDiagnostics = pathIndexCandidates.diagnosticsByChapterId - supplementalCandidates.keys,
         pathIndexFileExists = pathIndex.fileExists,
         pathIndexReadable = pathIndex.readable,
         pathIndexSourceMappings = pathIndex.sources.size,
