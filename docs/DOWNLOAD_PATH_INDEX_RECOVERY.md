@@ -153,3 +153,19 @@ write chapter markers, or move pages. The ordinary dry-run matcher must still
 match the marker and physical folder path, and any later recovery must repeat
 page-integrity, marker-uniqueness, path, and index-revision checks immediately
 before writing. See [ADR 0012](adr/0012-supplemental-download-path-owners.md).
+
+
+## Supplemental unresolved-owner reasons
+
+For each chapter path whose source or source-qualified series owner is missing,
+the dry-run report now explains why supplemental local evidence did not produce
+a candidate. Reasons distinguish absent persisted source names, source-name
+mismatches and collisions, source IDs already mapped elsewhere, sources with
+no saved Library series, unmatched or ambiguous Library titles, and series IDs
+already mapped to a different folder. The report includes the relevant source
+and series folders and any matching IDs.
+
+These are explanations of the current persisted snapshot, not repair
+instructions. No source/series owner is selected from an ambiguous result and
+no index, marker or download folder is modified. The dry run remains read-only.
+See [ADR 0013](adr/0013-explain-unresolved-supplemental-owners.md).
