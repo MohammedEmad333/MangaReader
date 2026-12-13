@@ -9,7 +9,7 @@ internal enum class DownloadRecoveryUnresolvedReason(val label: String) {
     LIBRARY_SERIES_TITLE_NOT_MATCHED("No Library series title matches folder"),
     LIBRARY_SERIES_TITLE_AMBIGUOUS("Multiple Library series titles match folder"),
     SERIES_ID_ALREADY_MAPPED("Matching series ID is already mapped"),
-    SOURCE_OWNER_ALREADY_RESOLVED("Source owner is resolved; series owner is missing"),
+    SUPPLEMENTAL_MATCH_NOT_PRODUCED("Unique supplemental metadata match did not produce a candidate"),
     INSUFFICIENT_PATH_EVIDENCE("Path evidence is insufficient"),
 }
 
@@ -198,7 +198,7 @@ internal fun diagnoseUnresolvedDownloadPathIndexOwners(
                     )
                 } else {
                     result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
-                        DownloadRecoveryUnresolvedReason.SOURCE_OWNER_ALREADY_RESOLVED,
+                        DownloadRecoveryUnresolvedReason.SUPPLEMENTAL_MATCH_NOT_PRODUCED,
                         sourceFolder, seriesFolder,
                         matchingSourceIds = listOf(sourceId),
                         matchingSeriesIds = listOf(entry.seriesId),
