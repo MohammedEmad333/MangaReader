@@ -686,17 +686,6 @@ internal fun buildDownloadRecoveryDryRun(
             }
         }
     }
-    val candidates = candidateRows.groupBy {
-        Triple(it.sourceId, it.seriesId, it.chapterId)
-    }.map { (key, values) ->
-        DownloadRecoveryCandidate(
-            key.first, key.second, key.third,
-            values.flatMapTo(mutableSetOf()) { it.sourceNames },
-            values.flatMapTo(mutableSetOf()) { it.seriesTitles },
-            values.flatMapTo(mutableSetOf()) { it.chapterNames },
-            values.flatMapTo(mutableSetOf()) { it.evidenceSources },
-        )
-    }
     val supplementalCandidates = resolveSupplementalDownloadPathIndexCandidates(
         snapshot = pathIndex,
         resolution = pathIndexCandidates,
@@ -745,8 +734,8 @@ internal fun buildDownloadRecoveryDryRun(
         pathIndexSourceMappings = pathIndex.sources.size,
         pathIndexSeriesMappings = pathIndex.series.size,
         pathIndexChapterMappings = pathIndex.chapters.size + pathIndex.invalidChapterIds.size,
-        pathIndexResolvedOwners = pathIndexCandidates.candidates.size,
-        pathIndexUnresolvedOwners = pathIndexCandidates.unresolvedChapterIds.size,
+        pathIndexResolvedOwners = pathIndexCandidates.candidates.size + supplementalCandidates.size,
+        pathIndexUnresolvedOwners = pathIndexCandidates.unresolvedChapterIds.size - supplementalCandidates.size,
         pathIndexLoadedFromBackup = pathIndex.loadedFromBackup,
     )
 }
