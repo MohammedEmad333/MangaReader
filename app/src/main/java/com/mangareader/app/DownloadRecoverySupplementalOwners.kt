@@ -1,26 +1,18 @@
 package com.mangareader.app
 
 /**
- * Tachiyomi chapter IDs are stored as "<numeric source id>:<chapter URL>".
- * Only accept that exact numeric-prefix form; never infer an owner from a
- * folder name or from a non-Tachiyomi marker.
- */
-internal fun tachiyomiSourceIdFromChapterId(chapterId: String): String? {
-    val match = Regex("^([0-9]+):(.+)$").matchEntire(chapterId) ?: return null
-    return "tachi:${match.groupValues[1]}"
-}
-
-/**
  * Resolve missing path-index owner links from independent, persisted identity
  * evidence. This is deliberately limited to missing owners: malformed paths and
  * ambiguous source/series owners remain unresolved.
  *
- * A source owner is supplemented only when the marker's Tachiyomi source ID
- * maps to a persisted SourceNames entry that matches the stored source folder.
- * A series owner is supplemented only when one Library entry for that source
- * uniquely matches the stored series folder. The chapter ID -> path mapping
- * itself remains the exact chapter/folder link and is checked again by the
- * dry-run matcher against the physical folder.
+ * Chapter IDs are source-local in this app: DownloadItem stores sourceId and
+ * chapterId separately. Never parse a source ID out of a chapter marker.
+ *
+ * For a missing source owner, exactly one persisted SourceNames entry must
+ * match the stored source folder using the app's owner-derived suffix rule.
+ * For a missing series owner, the path index must already resolve exactly one
+ * source owner. In both cases exactly one Library entry for that source must
+ * match the stored series folder.
  */
 internal fun resolveSupplementalDownloadPathIndexCandidates(
     snapshot: DownloadPathIndexSnapshot,
@@ -40,24 +32,32 @@ internal fun resolveSupplementalDownloadPathIndexCandidates(
         val segments = storedPath.split('/')
         if (segments.size != 3) return@forEach
 
-        val markerSourceId = tachiyomiSourceIdFromChapterId(chapterId) ?: return@forEach
         val sourceId = when (diagnostic.issue) {
             DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING -> {
-                // Do not overwrite or reinterpret a source ID already mapped
-                // to a different folder.
-                if (snapshot.sources.containsKey(markerSourceId)) return@forEach
-                val persistedName = sourceNames[markerSourceId]
-                    ?.takeIf { it.isNotBlank() }
-                    ?: return@forEach
-                val desired = DownloadPathNaming.clean(persistedName, markerSourceId)
-                if (!legacyDownloadFolderMatches(segments[0], desired, markerSourceId)) {
-                    return@forEach
-                }
-                markerSourceId
+                val matchingSourceIds = sourceNames.asSequence()
+                    .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() }
+                    .filter { (id, name) ->
+                        legacyDownloadFolderMatches(
+                            segments[0],
+                            DownloadPathNaming.clean(name, id),
+                            id,
+                        )
+                    }
+                    .map { it.key }
+                    .distinct()
+                    .toList()
+
+                // A missing source owner is supplemented only by one unique
+                // persisted source-name match. Never pick the first collision.
+                val matched = matchingSourceIds.singleOrNull() ?: return@forEach
+
+                // Do not overwrite or reinterpret an existing source mapping,
+                // including a mapping for this source ID to another folder.
+                if (snapshot.sources.containsKey(matched)) return@forEach
+                matched
             }
             DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING -> {
                 val resolvedSourceId = diagnostic.sourceId ?: return@forEach
-                if (resolvedSourceId != markerSourceId) return@forEach
                 // The original resolver reached this diagnostic only after
                 // finding exactly one source owner for this folder.
                 if (snapshot.sources[resolvedSourceId] != segments[0]) return@forEach
@@ -91,12 +91,11 @@ internal fun resolveSupplementalDownloadPathIndexCandidates(
         // mapping that supplemental evidence may replace.
         if (snapshot.series.containsKey(seriesKey)) return@forEach
 
-        val persistedSourceName = sourceNames[sourceId]?.takeIf { it.isNotBlank() }
         val candidateSourceNames = when (diagnostic.issue) {
             DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING ->
-                setOfNotNull(persistedSourceName)
+                setOfNotNull(sourceNames[sourceId]?.takeIf { it.isNotBlank() })
             DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING ->
-                setOf(segments[0]) + setOfNotNull(persistedSourceName)
+                setOf(segments[0]) + setOfNotNull(sourceNames[sourceId]?.takeIf { it.isNotBlank() })
             else -> emptySet()
         }
         if (candidateSourceNames.isEmpty()) return@forEach
@@ -111,11 +110,9 @@ internal fun resolveSupplementalDownloadPathIndexCandidates(
             evidenceSources = buildSet {
                 add("supplemental owner evidence")
                 add("download_paths.json chapter mapping")
-                add("chapter marker source ID")
-                add("Library series identity")
-                if (diagnostic.issue == DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING) {
-                    add("persisted SourceNames")
-                } else {
+                add("persisted SourceNames")
+                add("source-qualified Library series identity")
+                if (diagnostic.issue == DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING) {
                     add("download_paths.json source mapping")
                 }
             },
