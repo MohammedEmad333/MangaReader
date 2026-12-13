@@ -220,6 +220,7 @@ internal data class DownloadRecoveryDryRunReport(
     val pathIndexUnresolvedOwners: Int = 0,
     val pathIndexLoadedFromBackup: Boolean = false,
     val pathIndexResolutionDiagnostics: Map<String, DownloadPathIndexResolutionDiagnostic> = emptyMap(),
+    val unresolvedOwnerDiagnostics: Map<String, DownloadRecoveryUnresolvedDiagnostic> = emptyMap(),
 ) {
     fun count(disposition: DownloadRecoveryDisposition): Int =
         entries.count { it.disposition == disposition }
@@ -251,6 +252,7 @@ internal fun analyzeDownloadRecoveryTargets(
     pathIndexResolvedOwners: Int = 0,
     pathIndexUnresolvedOwners: Int = 0,
     pathIndexLoadedFromBackup: Boolean = false,
+    unresolvedOwnerDiagnostics: Map<String, DownloadRecoveryUnresolvedDiagnostic> = emptyMap(),
 ): DownloadRecoveryDryRunReport {
     fun matches(actual: String, names: Set<String>, owner: String, fallback: String): Boolean =
         names.filter { it.isNotBlank() }.any { raw ->
@@ -475,6 +477,7 @@ internal fun analyzeDownloadRecoveryTargets(
         pathIndexUnresolvedOwners = pathIndexUnresolvedOwners,
         pathIndexLoadedFromBackup = pathIndexLoadedFromBackup,
         pathIndexResolutionDiagnostics = pathIndexDiagnostics,
+        unresolvedOwnerDiagnostics = unresolvedOwnerDiagnostics,
     )
 }
 
@@ -693,6 +696,12 @@ internal fun buildDownloadRecoveryDryRun(
         libraryEntries = library,
     )
     candidateRows += supplementalCandidates.values
+    val unresolvedOwnerDiagnostics = diagnoseUnresolvedDownloadPathIndexOwners(
+        snapshot = pathIndex,
+        resolution = pathIndexCandidates,
+        sourceNames = sourceNames,
+        libraryEntries = library,
+    ) - supplementalCandidates.keys
     val candidates = candidateRows.groupBy {
         Triple(it.sourceId, it.seriesId, it.chapterId)
     }.map { (key, values) ->
@@ -737,6 +746,7 @@ internal fun buildDownloadRecoveryDryRun(
         pathIndexResolvedOwners = pathIndexCandidates.candidates.size + supplementalCandidates.size,
         pathIndexUnresolvedOwners = pathIndexCandidates.unresolvedChapterIds.size - supplementalCandidates.size,
         pathIndexLoadedFromBackup = pathIndex.loadedFromBackup,
+        unresolvedOwnerDiagnostics = unresolvedOwnerDiagnostics,
     )
 }
 
@@ -769,6 +779,17 @@ internal fun DownloadRecoveryDryRunReport.toPlainText(): String = buildString {
             appendLine("  Chapter ID: $chapterId")
             appendLine("  Issue: ${diagnostic.issue.label}")
             appendLine("  Evidence: ${diagnostic.describe()}")
+        }
+    }
+    appendLine("Detailed supplemental unresolved-owner diagnostics")
+    if (unresolvedOwnerDiagnostics.isEmpty()) {
+        appendLine("  None")
+    } else {
+        unresolvedOwnerDiagnostics.toSortedMap().forEach { (chapterId, diagnostic) ->
+            appendLine("  Chapter ID: $chapterId")
+            appendLine("  Source folder: ${diagnostic.sourceFolder}")
+            appendLine("  Series folder: ${diagnostic.seriesFolder}")
+            appendLine("  Reason: ${diagnostic.describe()}")
         }
     }
     appendLine()
