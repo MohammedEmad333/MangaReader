@@ -22,6 +22,7 @@ Statuses: **Proposed** (implemented in an open pull request), **Accepted**
 | [0010](0010-use-download-path-index-as-recovery-evidence.md) | Use the download path index as recovery evidence | Proposed | 2026-12-12 |
 | [0011](0011-explain-unresolved-download-path-owners.md) | Explain unresolved download path-index ownership | Proposed | 2026-12-12 |
 | [0012](0012-supplemental-download-path-owners.md) | Supplement missing download path owners from independent local metadata | Proposed | 2026-12-13 |
+| [0013](0013-explain-unresolved-supplemental-owners.md) | Explain unresolved supplemental download owners | Proposed | 2026-12-14 |
 
 To add one: copy the section layout of an existing record (Context, Decision,
 Alternatives considered, Consequences, Risks, References), take the next
