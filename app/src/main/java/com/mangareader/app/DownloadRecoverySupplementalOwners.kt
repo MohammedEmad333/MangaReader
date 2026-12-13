@@ -96,7 +96,7 @@ internal fun resolveSupplementalDownloadPathIndexCandidates(
             DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING ->
                 setOfNotNull(persistedSourceName)
             DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING ->
-                setOf(persistedSourceName ?: segments[0])
+                setOf(segments[0]) + setOfNotNull(persistedSourceName)
             else -> emptySet()
         }
         if (candidateSourceNames.isEmpty()) return@forEach
