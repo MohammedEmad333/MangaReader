@@ -20,8 +20,8 @@ Statuses: **Proposed** (implemented in an open pull request), **Accepted**
 | [0008](0008-lifecycle-aware-download-index-refresh.md) | Keep download refreshes alive across foreground transitions | Proposed | 2026-12-10 |
 | [0009](0009-read-only-download-recovery-dry-run.md) | Analyze unlinked downloads before applying recovery | Accepted | 2026-12-12 |
 | [0010](0010-use-download-path-index-as-recovery-evidence.md) | Use the download path index as recovery evidence | Proposed | 2026-12-12 |
-| [0012](0012-supplemental-download-path-owners.md) | Supplement missing download path owners from independent local metadata | Proposed | 2026-12-13 |
 | [0011](0011-explain-unresolved-download-path-owners.md) | Explain unresolved download path-index ownership | Proposed | 2026-12-12 |
+| [0012](0012-supplemental-download-path-owners.md) | Supplement missing download path owners from independent local metadata | Proposed | 2026-12-13 |
 
 To add one: copy the section layout of an existing record (Context, Decision,
 Alternatives considered, Consequences, Risks, References), take the next
