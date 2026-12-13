@@ -686,6 +686,13 @@ internal fun buildDownloadRecoveryDryRun(
             }
         }
     }
+    val supplementalCandidates = resolveSupplementalDownloadPathIndexCandidates(
+        snapshot = pathIndex,
+        resolution = pathIndexCandidates,
+        sourceNames = sourceNames,
+        libraryEntries = library,
+    )
+    candidateRows += supplementalCandidates.values
     val candidates = candidateRows.groupBy {
         Triple(it.sourceId, it.seriesId, it.chapterId)
     }.map { (key, values) ->
@@ -720,15 +727,15 @@ internal fun buildDownloadRecoveryDryRun(
         markerCounts = allMarkers,
         indexReadable = indexReadable,
         pathMapAvailable = pathMapAvailable,
-        pathIndexUnresolvedIds = pathIndexCandidates.unresolvedChapterIds,
-        pathIndexDiagnostics = pathIndexCandidates.diagnosticsByChapterId,
+        pathIndexUnresolvedIds = pathIndexCandidates.unresolvedChapterIds - supplementalCandidates.keys,
+        pathIndexDiagnostics = pathIndexCandidates.diagnosticsByChapterId - supplementalCandidates.keys,
         pathIndexFileExists = pathIndex.fileExists,
         pathIndexReadable = pathIndex.readable,
         pathIndexSourceMappings = pathIndex.sources.size,
         pathIndexSeriesMappings = pathIndex.series.size,
         pathIndexChapterMappings = pathIndex.chapters.size + pathIndex.invalidChapterIds.size,
-        pathIndexResolvedOwners = pathIndexCandidates.candidates.size,
-        pathIndexUnresolvedOwners = pathIndexCandidates.unresolvedChapterIds.size,
+        pathIndexResolvedOwners = pathIndexCandidates.candidates.size + supplementalCandidates.size,
+        pathIndexUnresolvedOwners = pathIndexCandidates.unresolvedChapterIds.size - supplementalCandidates.size,
         pathIndexLoadedFromBackup = pathIndex.loadedFromBackup,
     )
 }

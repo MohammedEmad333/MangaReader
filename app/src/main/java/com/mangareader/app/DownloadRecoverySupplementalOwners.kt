@@ -1,0 +1,123 @@
+package com.mangareader.app
+
+/**
+ * Resolve missing path-index owner links from independent, persisted identity
+ * evidence. This is deliberately limited to missing owners: malformed paths and
+ * ambiguous source/series owners remain unresolved.
+ *
+ * Chapter IDs are source-local in this app: DownloadItem stores sourceId and
+ * chapterId separately. Never parse a source ID out of a chapter marker.
+ *
+ * For a missing source owner, exactly one persisted SourceNames entry must
+ * match the stored source folder using the app's owner-derived suffix rule.
+ * For a missing series owner, the path index must already resolve exactly one
+ * source owner. In both cases exactly one Library entry for that source must
+ * match the stored series folder.
+ */
+internal fun resolveSupplementalDownloadPathIndexCandidates(
+    snapshot: DownloadPathIndexSnapshot,
+    resolution: DownloadPathIndexCandidateSet,
+    sourceNames: Map<String, String>,
+    libraryEntries: List<LibraryEntry>,
+): Map<String, DownloadRecoveryCandidate> {
+    val candidates = linkedMapOf<String, DownloadRecoveryCandidate>()
+
+    resolution.diagnosticsByChapterId.forEach { (chapterId, diagnostic) ->
+        if (diagnostic.issue != DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING &&
+            diagnostic.issue != DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING
+        ) return@forEach
+
+        val storedPath = snapshot.chapters[chapterId] ?: return@forEach
+        if (!isSafeStoredChapterPath(storedPath)) return@forEach
+        val segments = storedPath.split('/')
+        if (segments.size != 3) return@forEach
+
+        val sourceId = when (diagnostic.issue) {
+            DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING -> {
+                val matchingSourceIds = sourceNames.asSequence()
+                    .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() }
+                    .filter { (id, name) ->
+                        legacyDownloadFolderMatches(
+                            segments[0],
+                            DownloadPathNaming.clean(name, id),
+                            id,
+                        )
+                    }
+                    .map { it.key }
+                    .distinct()
+                    .toList()
+
+                // A missing source owner is supplemented only by one unique
+                // persisted source-name match. Never pick the first collision.
+                val matched = matchingSourceIds.singleOrNull() ?: return@forEach
+
+                // Do not overwrite or reinterpret an existing source mapping,
+                // including a mapping for this source ID to another folder.
+                if (snapshot.sources.containsKey(matched)) return@forEach
+                matched
+            }
+            DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING -> {
+                val resolvedSourceId = diagnostic.sourceId ?: return@forEach
+                // The original resolver reached this diagnostic only after
+                // finding exactly one source owner for this folder.
+                if (snapshot.sources[resolvedSourceId] != segments[0]) return@forEach
+                resolvedSourceId
+            }
+            else -> return@forEach
+        }
+
+        val matchingLibraryEntries = libraryEntries.asSequence()
+            .filter { entry ->
+                entry.sourceId == sourceId &&
+                    entry.seriesId.isNotBlank() &&
+                    entry.title.isNotBlank()
+            }
+            .filter { entry ->
+                val desired = DownloadPathNaming.clean(entry.title, "Unknown series")
+                legacyDownloadFolderMatches(
+                    segments[1],
+                    desired,
+                    "$sourceId|${entry.seriesId}",
+                )
+            }
+            .distinctBy { it.seriesId }
+            .toList()
+
+        // A title that maps to zero or multiple saved series is not an owner.
+        val libraryEntry = matchingLibraryEntries.singleOrNull() ?: return@forEach
+        val seriesKey = "$sourceId|${libraryEntry.seriesId}"
+
+        // A stale mapping for this exact series ID is a conflict, not a missing
+        // mapping that supplemental evidence may replace.
+        if (snapshot.series.containsKey(seriesKey)) return@forEach
+
+        val candidateSourceNames = when (diagnostic.issue) {
+            DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING ->
+                setOfNotNull(sourceNames[sourceId]?.takeIf { it.isNotBlank() })
+            DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING ->
+                setOf(segments[0]) + setOfNotNull(sourceNames[sourceId]?.takeIf { it.isNotBlank() })
+            else -> emptySet()
+        }
+        if (candidateSourceNames.isEmpty()) return@forEach
+
+        candidates[chapterId] = DownloadRecoveryCandidate(
+            sourceId = sourceId,
+            seriesId = libraryEntry.seriesId,
+            chapterId = chapterId,
+            sourceNames = candidateSourceNames,
+            seriesTitles = setOf(libraryEntry.title),
+            chapterNames = setOf(segments[2]),
+            evidenceSources = buildSet {
+                add("supplemental owner evidence")
+                add("download_paths.json chapter mapping")
+                add("persisted SourceNames")
+                add("source-qualified Library series identity")
+                if (diagnostic.issue == DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING) {
+                    add("download_paths.json source mapping")
+                }
+            },
+        )
+    }
+
+    return candidates
+}

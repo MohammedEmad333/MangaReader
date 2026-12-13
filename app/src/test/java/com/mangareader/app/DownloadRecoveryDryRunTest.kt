@@ -161,6 +161,105 @@ class DownloadRecoveryDryRunTest {
         )
     }
 
+    @Test fun missingSourceOwnerUsesOneUniquePersistedSourceNameAndLibrarySeries() {
+        val chapterId = "chapter-id-without-source-prefix"
+        val snapshot = DownloadPathIndexSnapshot(
+            true, true,
+            emptyMap(),
+            emptyMap(),
+            mapOf(chapterId to "Source/Series/Chapter 1"),
+        )
+        val resolution = resolveDownloadPathIndexCandidates(snapshot)
+        val supplemental = resolveSupplementalDownloadPathIndexCandidates(
+            snapshot,
+            resolution,
+            mapOf("source-id" to "Source"),
+            listOf(LibraryEntry("series-id", "source-id", "Series", "", 0L)),
+        )
+        assertEquals(1, supplemental.size)
+        val candidate = supplemental.getValue(chapterId)
+        assertEquals("source-id", candidate.sourceId)
+        assertEquals("series-id", candidate.seriesId)
+        assertTrue(candidate.evidenceSources.contains("supplemental owner evidence"))
+        val report = analyze(
+            listOf(target(markerPresent = true, markerId = chapterId)),
+            candidates = listOf(candidate),
+            paths = snapshot.chapters,
+            unresolved = resolution.unresolvedChapterIds - supplemental.keys,
+        )
+        assertEquals(DownloadRecoveryDisposition.EXACT_MARKER_MATCH, report.entries.single().disposition)
+    }
+
+    @Test fun missingSourceOwnerRemainsUnresolvedWhenPersistedSourceNamesCollide() {
+        val chapterId = "chapter-id"
+        val snapshot = DownloadPathIndexSnapshot(
+            true, true,
+            emptyMap(), emptyMap(),
+            mapOf(chapterId to "Source/Series/Chapter 1"),
+        )
+        val resolution = resolveDownloadPathIndexCandidates(snapshot)
+        val supplemental = resolveSupplementalDownloadPathIndexCandidates(
+            snapshot,
+            resolution,
+            mapOf("source-a" to "Source", "source-b" to "Source"),
+            listOf(LibraryEntry("series-id", "source-a", "Series", "", 0L)),
+        )
+        assertTrue(supplemental.isEmpty())
+    }
+
+    @Test fun missingSeriesOwnerRequiresOneSourceQualifiedLibraryTitleMatch() {
+        val chapterId = "chapter-id"
+        val snapshot = DownloadPathIndexSnapshot(
+            true, true,
+            mapOf("source-id" to "Source"),
+            emptyMap(),
+            mapOf(chapterId to "Source/Series/Chapter 1"),
+        )
+        val resolution = resolveDownloadPathIndexCandidates(snapshot)
+        val library = listOf(LibraryEntry("series-id", "source-id", "Series", "", 0L))
+        val supplemental = resolveSupplementalDownloadPathIndexCandidates(
+            snapshot, resolution, emptyMap(), library,
+        )
+        assertEquals("series-id", supplemental.getValue(chapterId).seriesId)
+
+        val ambiguous = resolveSupplementalDownloadPathIndexCandidates(
+            snapshot,
+            resolution,
+            emptyMap(),
+            library + LibraryEntry("other-series", "source-id", "Series", "", 0L),
+        )
+        assertTrue(ambiguous.isEmpty())
+    }
+
+    @Test fun supplementalOwnerEvidenceNeverOverridesAmbiguousOrInvalidPathOwners() {
+        val chapterId = "chapter-id"
+        val ambiguousSnapshot = DownloadPathIndexSnapshot(
+            true, true,
+            mapOf("source-a" to "Source", "source-b" to "Source"),
+            emptyMap(),
+            mapOf(chapterId to "Source/Series/Chapter 1"),
+        )
+        val ambiguousResolution = resolveDownloadPathIndexCandidates(ambiguousSnapshot)
+        assertTrue(resolveSupplementalDownloadPathIndexCandidates(
+            ambiguousSnapshot,
+            ambiguousResolution,
+            mapOf("source-a" to "Source"),
+            listOf(LibraryEntry("series-id", "source-a", "Series", "", 0L)),
+        ).isEmpty())
+
+        val invalidSnapshot = ambiguousSnapshot.copy(
+            sources = emptyMap(),
+            chapters = mapOf(chapterId to "Source/../Chapter 1"),
+        )
+        val invalidResolution = resolveDownloadPathIndexCandidates(invalidSnapshot)
+        assertTrue(resolveSupplementalDownloadPathIndexCandidates(
+            invalidSnapshot,
+            invalidResolution,
+            mapOf("source-a" to "Source"),
+            listOf(LibraryEntry("series-id", "source-a", "Series", "", 0L)),
+        ).isEmpty())
+    }
+
     @Test fun unresolvedPathIndexOwnerBlocksAWeakerCacheOnlyGuess() {
         val report = analyze(
             listOf(target(markerPresent = true, markerId = "chapter-id")),
