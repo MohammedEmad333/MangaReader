@@ -140,13 +140,13 @@ or make a folder recoverable. The report remains read-only.
 
 When a chapter path has a missing source or source-qualified series owner, the
 read-only dry run may build a supplemental candidate from independent local
-metadata. It accepts only Tachiyomi chapter IDs with the exact numeric
-`sourceId:chapterUrl` form, a matching persisted `SourceNames` value for a
-missing source owner, and exactly one source-qualified Library entry whose
-cleaned title matches the stored series folder. A missing series owner may use
-only the source ID already uniquely resolved by the path index. Invalid paths,
-ambiguous owners, stale mappings, missing names, and multiple Library matches
-remain unresolved.
+metadata. Chapter IDs are source-local and do not encode a reliable source ID.
+For a missing source owner, exactly one persisted `SourceNames` entry must
+match the stored source folder using the download naming policy. For a missing
+series owner, the path index must already have resolved exactly one source.
+In either case, exactly one Library entry for that source must match the stored
+series folder. Invalid paths, ambiguous owners, conflicting mappings, missing
+metadata, and multiple matches remain unresolved.
 
 Supplemental candidates are proposals only. They do not repair the path index,
 write chapter markers, or move pages. The ordinary dry-run matcher must still
