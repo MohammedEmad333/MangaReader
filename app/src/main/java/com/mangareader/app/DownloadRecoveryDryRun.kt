@@ -697,6 +697,24 @@ internal fun buildDownloadRecoveryDryRun(
             values.flatMapTo(mutableSetOf()) { it.evidenceSources },
         )
     }
+    val supplementalCandidates = resolveSupplementalDownloadPathIndexCandidates(
+        snapshot = pathIndex,
+        resolution = pathIndexCandidates,
+        sourceNames = sourceNames,
+        libraryEntries = library,
+    )
+    candidateRows += supplementalCandidates.values
+    val candidates = candidateRows.groupBy {
+        Triple(it.sourceId, it.seriesId, it.chapterId)
+    }.map { (key, values) ->
+        DownloadRecoveryCandidate(
+            key.first, key.second, key.third,
+            values.flatMapTo(mutableSetOf()) { it.sourceNames },
+            values.flatMapTo(mutableSetOf()) { it.seriesTitles },
+            values.flatMapTo(mutableSetOf()) { it.chapterNames },
+            values.flatMapTo(mutableSetOf()) { it.evidenceSources },
+        )
+    }
     val allMarkers = audit.folders.mapNotNull { folder ->
         readChapterMarker(File(folder.path)).second
     }.groupingBy { it }.eachCount()
@@ -720,7 +738,7 @@ internal fun buildDownloadRecoveryDryRun(
         markerCounts = allMarkers,
         indexReadable = indexReadable,
         pathMapAvailable = pathMapAvailable,
-        pathIndexUnresolvedIds = pathIndexCandidates.unresolvedChapterIds,
+        pathIndexUnresolvedIds = pathIndexCandidates.unresolvedChapterIds - supplementalCandidates.keys,
         pathIndexDiagnostics = pathIndexCandidates.diagnosticsByChapterId,
         pathIndexFileExists = pathIndex.fileExists,
         pathIndexReadable = pathIndex.readable,
