@@ -52,8 +52,11 @@ internal fun resolveSupplementalDownloadPathIndexCandidates(
             }
             DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING -> {
                 val resolvedSourceId = diagnostic.sourceId ?: return@forEach
-                // The original resolver reached this diagnostic only after
-                // finding exactly one source owner for this folder.
+                // A marker source prefix, when present, must agree with the
+                // uniquely resolved path-index source owner.
+                val markerIdentity = parseTachiyomiChapterMarkerIdentity(chapterId)
+                if (markerIdentity != null && markerIdentity.sourceId != resolvedSourceId) return@forEach
+                if (hasNumericTachiyomiMarkerPrefix(chapterId) && markerIdentity == null) return@forEach
                 if (snapshot.sources[resolvedSourceId] != segments[0]) return@forEach
                 resolvedSourceId
             }
