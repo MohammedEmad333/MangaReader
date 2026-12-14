@@ -20,7 +20,12 @@ internal fun hasNumericTachiyomiMarkerPrefix(chapterId: String): Boolean {
     val separator = chapterId.indexOf(':')
     if (separator <= 0) return false
     val prefix = chapterId.substring(0, separator)
-    return prefix.isNotEmpty() && prefix.all { it in '0'..'9' }
+    val digits = if (prefix.startsWith("-") || prefix.startsWith("+")) {
+        prefix.substring(1)
+    } else {
+        prefix
+    }
+    return digits.isNotEmpty() && digits.all { it in '0'..'9' }
 }
 
 /**
@@ -35,8 +40,9 @@ internal fun parseTachiyomiChapterMarkerIdentity(
     val separator = chapterId.indexOf(':')
     if (separator <= 0 || separator == chapterId.lastIndex) return null
     val numericSourceId = chapterId.substring(0, separator)
-    if (numericSourceId.isEmpty() || numericSourceId.any { it !in '0'..'9' }) return null
     val parsedSourceId = numericSourceId.toLongOrNull() ?: return null
+    // Long.toString() is the exact representation emitted by string
+    // interpolation of CatalogueSource.id, including negative IDs.
     if (parsedSourceId.toString() != numericSourceId) return null
 
     val chapterUrl = chapterId.substring(separator + 1)
