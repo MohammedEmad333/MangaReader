@@ -151,6 +151,18 @@ class DownloadRecoveryMarkerIdentityTest {
         assertEquals(DownloadRecoveryUnresolvedReason.LIBRARY_SERIES_URL_AMBIGUOUS, diagnostic.reason)
     }
 
+    @Test fun acceptsNegativeLongSourceIdsEmittedByCatalogueSource() {
+        val parsed = parseTachiyomiChapterMarkerIdentity(
+            "-123:/manga/series/chapter-1",
+        )
+        assertEquals("-123", parsed?.numericSourceId)
+        assertEquals("tachi:-123", parsed?.sourceId)
+        assertEquals(
+            TachiyomiSeriesUrlRelation.SERIES_PATH_ANCESTOR,
+            tachiyomiSeriesUrlRelation(parsed!!, "-123:/manga/series"),
+        )
+    }
+
     @Test fun rejectsNumericSourceIdOverflow() {
         assertNull(
             parseTachiyomiChapterMarkerIdentity(
