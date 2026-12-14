@@ -145,7 +145,7 @@ class DownloadRecoveryMarkerIdentityTest {
             mapOf("tachi:123" to "Source"),
             listOf(
                 LibraryEntry("123:/manga/series", "tachi:123", "One title", "", 0L),
-                LibraryEntry("123:/manga/series/alternate", "tachi:123", "Other title", "", 0L),
+                LibraryEntry("123:/manga/series/volume", "tachi:123", "Other title", "", 0L),
             ),
         ).getValue(chapterId)
         assertEquals(DownloadRecoveryUnresolvedReason.LIBRARY_SERIES_URL_AMBIGUOUS, diagnostic.reason)
