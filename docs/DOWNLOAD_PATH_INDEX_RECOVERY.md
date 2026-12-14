@@ -169,3 +169,26 @@ These are explanations of the current persisted snapshot, not repair
 instructions. No source/series owner is selected from an ambiguous result and
 no index, marker or download folder is modified. The dry run remains read-only.
 See [ADR 0013](adr/0013-explain-unresolved-supplemental-owners.md).
+
+
+## Tachiyomi marker URL identity
+
+Tachiyomi chapter markers are produced by the adapter as
+`<numeric-source-id>:<chapter-url>`. The read-only supplemental resolver may
+use that prefix only when the corresponding persisted `SourceNames` entry
+matches the stored source folder under the existing owner-derived naming
+policy. A numeric-looking but malformed or unsupported URL never falls back
+to weaker source-name guessing.
+
+For a missing series owner, the resolver compares the chapter URL with
+source-qualified Library series IDs that use the same numeric Tachiyomi source
+ID. It accepts only a unique exact URL, same resource path under the defined
+query rule, or strict path-segment ancestor relationship on the same origin.
+It rejects different origins, path-prefix collisions, dot-segment paths,
+fragments, credentials, unsupported schemes and ambiguous matches. This is a
+local string/URI comparison; it performs no network request.
+
+URL identity is additional evidence, not a recovery action. Candidates still
+pass the ordinary marker, physical-folder, duplicate and path-conflict checks.
+The dry run does not change indexes, markers or download files. See
+[ADR 0014](adr/0014-use-verified-tachiyomi-marker-urls.md).
