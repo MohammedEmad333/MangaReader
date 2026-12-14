@@ -20,8 +20,7 @@ internal fun hasNumericTachiyomiMarkerPrefix(chapterId: String): Boolean {
     val separator = chapterId.indexOf(':')
     if (separator <= 0) return false
     val prefix = chapterId.substring(0, separator)
-    val parsed = prefix.toLongOrNull() ?: return false
-    return parsed.toString() == prefix
+    return prefix.isNotEmpty() && prefix.all { it in '0'..'9' }
 }
 
 /**
@@ -52,6 +51,7 @@ internal fun parseTachiyomiChapterMarkerIdentity(
 
 internal enum class TachiyomiSeriesUrlRelation {
     EXACT_URL,
+    SAME_RESOURCE_PATH,
     SERIES_PATH_ANCESTOR,
 }
 
@@ -82,14 +82,14 @@ private fun parseTachiyomiResourceUrl(value: String): NormalizedTachiyomiUrl? {
             uri.port == -1 -> ""
             scheme == "http" && uri.port == 80 -> ""
             scheme == "https" && uri.port == 443 -> ""
-            else -> ":\u0024{uri.port}"
+            else -> ":" + uri.port
         }
         "$scheme://$host$port"
     }
 
     val rawPath = uri.rawPath?.takeIf { it.isNotBlank() }
         ?: if (origin != null) "/" else return null
-    val normalizedPath = runCatching { URI(null, null, rawPath, null).normalize().rawPath }
+    val normalizedPath = runCatching { URI(rawPath).normalize().rawPath }
         .getOrNull() ?: return null
     // Do not silently canonicalize dot segments; they are not identity evidence.
     if (normalizedPath != rawPath) return null
@@ -123,10 +123,10 @@ internal fun tachiyomiSeriesUrlRelation(
     if (chapterUrl.origin != seriesUrl.origin) return null
 
     if (chapterUrl.path == seriesUrl.path) {
-        return if (chapterUrl.query == seriesUrl.query) {
-            TachiyomiSeriesUrlRelation.EXACT_URL
-        } else {
-            null
+        return when {
+            chapterUrl.query == seriesUrl.query -> TachiyomiSeriesUrlRelation.EXACT_URL
+            seriesUrl.query == null -> TachiyomiSeriesUrlRelation.SAME_RESOURCE_PATH
+            else -> null
         }
     }
 
