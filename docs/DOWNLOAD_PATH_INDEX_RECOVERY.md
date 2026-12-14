@@ -192,3 +192,26 @@ URL identity is additional evidence, not a recovery action. Candidates still
 pass the ordinary marker, physical-folder, duplicate and path-conflict checks.
 The dry run does not change indexes, markers or download files. See
 [ADR 0014](adr/0014-use-verified-tachiyomi-marker-urls.md).
+
+
+## Tachiyomi marker URL identity
+
+Tachiyomi chapter IDs are emitted as `<numeric-source-id>:<chapter-url>`;
+Tachiyomi series IDs use the same numeric source ID with the series URL.
+The dry run may use the numeric source ID to supplement a missing source owner
+only when the corresponding persisted `SourceNames` entry independently
+matches the stored source folder under the existing owner-derived suffix rule.
+Malformed numeric-prefixed markers are rejected and do not fall back to
+weaker source-name guessing.
+
+For a missing series owner, the dry run compares the chapter URL only with
+source-qualified Library series IDs for that already resolved source. It
+accepts only one exact URL, same resource path under the defined query rule,
+or strict same-origin path-segment ancestor relationship. Multiple URL matches
+are reported as ambiguous and do not fall back to folder-title matching. When
+there is no URL match, the existing unique sanitized Library-title match
+remains available. This is a local comparison and performs no network request.
+
+All candidates still pass the existing physical-folder, marker uniqueness,
+duplicate identity and path-conflict checks. No index, marker or download
+folder is modified. See [ADR 0014](adr/0014-use-verified-tachiyomi-marker-urls.md).
