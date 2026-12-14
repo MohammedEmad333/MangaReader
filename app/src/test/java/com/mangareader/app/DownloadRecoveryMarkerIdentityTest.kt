@@ -79,7 +79,7 @@ class DownloadRecoveryMarkerIdentityTest {
     }
 
     @Test fun supplementalResolverUsesMarkerSourceAndSeriesUrlWithoutGuessingTitle() {
-        val chapterId = "123:/manga/series/chapter-1"
+        val chapterId = "123:/manga/series/volume/chapter-1"
         val snapshot = DownloadPathIndexSnapshot(
             true, true,
             mapOf("tachi:123" to "Source"),
@@ -110,7 +110,7 @@ class DownloadRecoveryMarkerIdentityTest {
     }
 
     @Test fun urlAmbiguityIsNotBrokenByAUniqueFolderTitle() {
-        val chapterId = "123:/manga/series/chapter-1"
+        val chapterId = "123:/manga/series/volume/chapter-1"
         val snapshot = DownloadPathIndexSnapshot(
             true, true,
             mapOf("tachi:123" to "Source"),
@@ -124,14 +124,14 @@ class DownloadRecoveryMarkerIdentityTest {
             mapOf("tachi:123" to "Source"),
             listOf(
                 LibraryEntry("123:/manga/series", "tachi:123", "One title", "", 0L),
-                LibraryEntry("123:/manga/series/alternate", "tachi:123", "Other title", "", 0L),
+                LibraryEntry("123:/manga/series/volume", "tachi:123", "Other title", "", 0L),
             ),
         )
         assertTrue(result.isEmpty())
     }
 
     @Test fun unresolvedDiagnosticsReportAmbiguousMarkerUrlSeriesOwners() {
-        val chapterId = "123:/manga/series/chapter-1"
+        val chapterId = "123:/manga/series/volume/chapter-1"
         val snapshot = DownloadPathIndexSnapshot(
             true, true,
             mapOf("tachi:123" to "Source"),
@@ -188,7 +188,7 @@ class DownloadRecoveryMarkerIdentityTest {
     }
 
     @Test fun missingSourceOwnerUsesMarkerOnlyWhenSourceNameCorroborates() {
-        val chapterId = "123:/manga/series/chapter-1"
+        val chapterId = "123:/manga/series/volume/chapter-1"
         val snapshot = DownloadPathIndexSnapshot(
             true, true, emptyMap(), emptyMap(),
             mapOf(chapterId to "Source/Series/Chapter 1"),
