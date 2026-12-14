@@ -151,6 +151,42 @@ class DownloadRecoveryMarkerIdentityTest {
         assertEquals(DownloadRecoveryUnresolvedReason.LIBRARY_SERIES_URL_AMBIGUOUS, diagnostic.reason)
     }
 
+    @Test fun rejectsNumericSourceIdOverflow() {
+        assertNull(
+            parseTachiyomiChapterMarkerIdentity(
+                "9223372036854775808:/manga/series/chapter-1",
+            ),
+        )
+        assertTrue(
+            hasNumericTachiyomiMarkerPrefix(
+                "9223372036854775808:/manga/series/chapter-1",
+            ),
+        )
+    }
+
+    @Test fun diagnosticsRejectMarkerSourceConflictWithResolvedPathSource() {
+        val chapterId = "124:/manga/series/chapter-1"
+        val snapshot = DownloadPathIndexSnapshot(
+            true, true,
+            mapOf("tachi:123" to "Source"),
+            emptyMap(),
+            mapOf(chapterId to "Source/Series/Chapter 1"),
+        )
+        val resolution = resolveDownloadPathIndexCandidates(snapshot)
+        val diagnostic = diagnoseUnresolvedDownloadPathIndexOwners(
+            snapshot,
+            resolution,
+            mapOf("tachi:123" to "Source", "tachi:124" to "Other"),
+            listOf(
+                LibraryEntry("123:/manga/series", "tachi:123", "Series", "", 0L),
+            ),
+        ).getValue(chapterId)
+        assertEquals(
+            DownloadRecoveryUnresolvedReason.INSUFFICIENT_PATH_EVIDENCE,
+            diagnostic.reason,
+        )
+    }
+
     @Test fun missingSourceOwnerUsesMarkerOnlyWhenSourceNameCorroborates() {
         val chapterId = "123:/manga/series/chapter-1"
         val snapshot = DownloadPathIndexSnapshot(
