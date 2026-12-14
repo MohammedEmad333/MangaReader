@@ -79,8 +79,44 @@ internal fun diagnoseUnresolvedDownloadPathIndexOwners(
         val sourceFolder = segments[0]
         val seriesFolder = segments[1]
 
+        val markerIdentity = parseTachiyomiChapterMarkerIdentity(chapterId)
         val sourceId = when (diagnostic.issue) {
             DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING -> {
+                if (markerIdentity != null) {
+                    val persistedName = sourceNames[markerIdentity.sourceId]?.takeIf { it.isNotBlank() }
+                    if (persistedName == null || !legacyDownloadFolderMatches(
+                            sourceFolder,
+                            DownloadPathNaming.clean(persistedName, markerIdentity.sourceId),
+                            markerIdentity.sourceId,
+                        )
+                    ) {
+                        result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
+                            DownloadRecoveryUnresolvedReason.SOURCE_NAME_DOES_NOT_MATCH_FOLDER,
+                            sourceFolder, seriesFolder,
+                            matchingSourceIds = listOf(markerIdentity.sourceId),
+                            evidence = "The numeric Tachiyomi source ID is present in the marker, but its persisted source name does not corroborate this folder.",
+                        )
+                        return@forEach
+                    }
+                    if (snapshot.sources.containsKey(markerIdentity.sourceId)) {
+                        result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
+                            DownloadRecoveryUnresolvedReason.SOURCE_ID_ALREADY_MAPPED_ELSEWHERE,
+                            sourceFolder, seriesFolder,
+                            matchingSourceIds = listOf(markerIdentity.sourceId),
+                            evidence = "The marker source ID is already present in the source map, so the missing-owner diagnosis conflicts with the current snapshot.",
+                        )
+                        return@forEach
+                    }
+                    markerIdentity.sourceId
+                } else {
+                    if (hasNumericTachiyomiMarkerPrefix(chapterId)) {
+                        result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
+                            DownloadRecoveryUnresolvedReason.INSUFFICIENT_PATH_EVIDENCE,
+                            sourceFolder, seriesFolder,
+                            evidence = "The marker has a numeric Tachiyomi prefix but its URL is malformed or unsupported.",
+                        )
+                        return@forEach
+                    }
                 val matchingIds = sourceNames.asSequence()
                     .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() }
                     .filter { (id, name) ->
@@ -135,6 +171,7 @@ internal fun diagnoseUnresolvedDownloadPathIndexOwners(
                         }
                         matched
                     }
+                    }
                 }
             }
             DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING -> {
@@ -163,12 +200,19 @@ internal fun diagnoseUnresolvedDownloadPathIndexOwners(
             return@forEach
         }
 
-        val matchingSeries = sourceSeries.filter { entry ->
-            legacyDownloadFolderMatches(
-                seriesFolder,
-                DownloadPathNaming.clean(entry.title, "Unknown series"),
-                "$sourceId|${entry.seriesId}",
-            )
+        val urlMatchedSeries = markerIdentity?.let { identity ->
+            sourceSeries.filter { entry ->
+                tachiyomiSeriesUrlRelation(identity, entry.seriesId) != null
+            }
+        }.orEmpty()
+        val matchingSeries = if (urlMatchedSeries.isNotEmpty()) urlMatchedSeries else {
+            sourceSeries.filter { entry ->
+                legacyDownloadFolderMatches(
+                    seriesFolder,
+                    DownloadPathNaming.clean(entry.title, "Unknown series"),
+                    "$sourceId|${entry.seriesId}",
+                )
+            }
         }.distinctBy { it.seriesId }.sortedBy { it.seriesId }
 
         when {
