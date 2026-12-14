@@ -34,27 +34,19 @@ internal fun resolveSupplementalDownloadPathIndexCandidates(
 
         val sourceId = when (diagnostic.issue) {
             DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING -> {
-                val matchingSourceIds = sourceNames.asSequence()
-                    .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() }
-                    .filter { (id, name) ->
-                        legacyDownloadFolderMatches(
-                            segments[0],
-                            DownloadPathNaming.clean(name, id),
-                            id,
-                        )
-                    }
-                    .map { it.key }
-                    .distinct()
-                    .toList()
-
-                // A missing source owner is supplemented only by one unique
-                // persisted source-name match. Never pick the first collision.
-                val matched = matchingSourceIds.singleOrNull() ?: return@forEach
-
-                // Do not overwrite or reinterpret an existing source mapping,
-                // including a mapping for this source ID to another folder.
-                if (snapshot.sources.containsKey(matched)) return@forEach
-                matched
+                val markerIdentity = parseTachiyomiChapterMarkerIdentity(chapterId)
+                if (markerIdentity != null) {
+                    val persistedName = sourceNames[markerIdentity.sourceId]?.takeIf { it.isNotBlank() } ?: return@forEach
+                    if (!legacyDownloadFolderMatches(segments[0], DownloadPathNaming.clean(persistedName, markerIdentity.sourceId), markerIdentity.sourceId)) return@forEach
+                    if (snapshot.sources.containsKey(markerIdentity.sourceId)) return@forEach
+                    markerIdentity.sourceId
+                } else {
+                    if (hasNumericTachiyomiMarkerPrefix(chapterId)) return@forEach
+                    val matchingSourceIds = sourceNames.filter { (id, name) -> id.isNotBlank() && name.isNotBlank() && legacyDownloadFolderMatches(segments[0], DownloadPathNaming.clean(name, id), id) }.keys.distinct()
+                    val matched = matchingSourceIds.singleOrNull() ?: return@forEach
+                    if (snapshot.sources.containsKey(matched)) return@forEach
+                    matched
+                }
             }
             DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING -> {
                 val resolvedSourceId = diagnostic.sourceId ?: return@forEach
@@ -66,22 +58,19 @@ internal fun resolveSupplementalDownloadPathIndexCandidates(
             else -> return@forEach
         }
 
-        val matchingLibraryEntries = libraryEntries.asSequence()
-            .filter { entry ->
-                entry.sourceId == sourceId &&
-                    entry.seriesId.isNotBlank() &&
-                    entry.title.isNotBlank()
-            }
-            .filter { entry ->
+        val sourceLibraryEntries = libraryEntries.filter {
+            it.sourceId == sourceId && it.seriesId.isNotBlank() && it.title.isNotBlank()
+        }.distinctBy { it.seriesId }
+        val markerIdentity = parseTachiyomiChapterMarkerIdentity(chapterId)
+        val urlMatchedEntries = markerIdentity?.let { identity ->
+            sourceLibraryEntries.filter { entry -> tachiyomiSeriesUrlRelation(identity, entry.seriesId) != null }
+        }.orEmpty()
+        val matchingLibraryEntries = if (urlMatchedEntries.isNotEmpty()) urlMatchedEntries else {
+            sourceLibraryEntries.filter { entry ->
                 val desired = DownloadPathNaming.clean(entry.title, "Unknown series")
-                legacyDownloadFolderMatches(
-                    segments[1],
-                    desired,
-                    "$sourceId|${entry.seriesId}",
-                )
+                legacyDownloadFolderMatches(segments[1], desired, "$sourceId|${entry.seriesId}")
             }
-            .distinctBy { it.seriesId }
-            .toList()
+        }
 
         // A title that maps to zero or multiple saved series is not an owner.
         val libraryEntry = matchingLibraryEntries.singleOrNull() ?: return@forEach
@@ -112,6 +101,7 @@ internal fun resolveSupplementalDownloadPathIndexCandidates(
                 add("download_paths.json chapter mapping")
                 add("persisted SourceNames")
                 add("source-qualified Library series identity")
+                if (markerIdentity != null) add("Tachiyomi chapter marker source and URL identity")
                 if (diagnostic.issue == DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING) {
                     add("download_paths.json source mapping")
                 }
