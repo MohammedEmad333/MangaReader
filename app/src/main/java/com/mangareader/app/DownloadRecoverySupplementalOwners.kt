@@ -44,7 +44,14 @@ internal fun resolveSupplementalDownloadPathIndexCandidates(
                     markerIdentity.sourceId
                 } else {
                     if (hasNumericTachiyomiMarkerPrefix(chapterId)) return@forEach
-                    val matchingSourceIds = sourceNames.filter { (id, name) -> id.isNotBlank() && name.isNotBlank() && legacyDownloadFolderMatches(segments[0], DownloadPathNaming.clean(name, id), id) }.keys.distinct()
+                    val matchingSourceIds = sourceNames.filter { (id, name) ->
+                        id.isNotBlank() && name.isNotBlank() &&
+                            legacyDownloadFolderMatches(
+                                segments[0],
+                                DownloadPathNaming.clean(name, id),
+                                id,
+                            )
+                    }.keys.distinct()
                     val matched = matchingSourceIds.singleOrNull() ?: return@forEach
                     if (snapshot.sources.containsKey(matched)) return@forEach
                     matched
