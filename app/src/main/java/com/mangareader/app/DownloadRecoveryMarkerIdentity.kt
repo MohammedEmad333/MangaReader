@@ -35,6 +35,7 @@ internal fun parseTachiyomiChapterMarkerIdentity(
     val separator = chapterId.indexOf(':')
     if (separator <= 0 || separator == chapterId.lastIndex) return null
     val numericSourceId = chapterId.substring(0, separator)
+    if (numericSourceId.isEmpty() || numericSourceId.any { it !in '0'..'9' }) return null
     val parsedSourceId = numericSourceId.toLongOrNull() ?: return null
     if (parsedSourceId.toString() != numericSourceId) return null
 
