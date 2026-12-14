@@ -5,14 +5,16 @@ package com.mangareader.app
  * evidence. This is deliberately limited to missing owners: malformed paths and
  * ambiguous source/series owners remain unresolved.
  *
- * Chapter IDs are source-local in this app: DownloadItem stores sourceId and
- * chapterId separately. Never parse a source ID out of a chapter marker.
+ * Chapter IDs are source-local in this app, but TachiyomiModelMapper encodes
+ * its numeric source ID in the marker as "<numeric-id>:<chapter-url>". That
+ * prefix is used only when persisted SourceNames independently corroborates it.
  *
  * For a missing source owner, exactly one persisted SourceNames entry must
  * match the stored source folder using the app's owner-derived suffix rule.
  * For a missing series owner, the path index must already resolve exactly one
  * source owner. In both cases exactly one Library entry for that source must
- * match the stored series folder.
+ * match the stored series folder, or a strict source-qualified URL relationship
+ * independently identifies exactly one saved series.
  */
 internal fun resolveSupplementalDownloadPathIndexCandidates(
     snapshot: DownloadPathIndexSnapshot,
