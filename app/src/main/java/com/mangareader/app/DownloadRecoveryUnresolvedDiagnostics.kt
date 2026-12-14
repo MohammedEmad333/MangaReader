@@ -41,8 +41,8 @@ internal data class DownloadRecoveryUnresolvedDiagnostic(
 
 /**
  * Explain why each missing-owner mapping cannot be supplemented using the
- * current persisted SourceNames and Library snapshot. This function does not
- * choose an owner, mutate indexes, or create recovery candidates.
+ * current persisted SourceNames, Library and chapter-marker snapshot.
+ * This function never selects an ambiguous owner or mutates persistent data.
  */
 internal fun diagnoseUnresolvedDownloadPathIndexOwners(
     snapshot: DownloadPathIndexSnapshot,
@@ -52,22 +52,23 @@ internal fun diagnoseUnresolvedDownloadPathIndexOwners(
 ): Map<String, DownloadRecoveryUnresolvedDiagnostic> {
     val result = linkedMapOf<String, DownloadRecoveryUnresolvedDiagnostic>()
 
-    resolution.diagnosticsByChapterId.forEach { (chapterId, diagnostic) ->
-        if (diagnostic.issue != DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING &&
-            diagnostic.issue != DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING
-        ) return@forEach
+    for ((chapterId, pathDiagnostic) in resolution.diagnosticsByChapterId) {
+        if (pathDiagnostic.issue != DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING &&
+            pathDiagnostic.issue != DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING
+        ) continue
 
-        val path = snapshot.chapters[chapterId]
-        if (path == null || !isSafeStoredChapterPath(path)) {
+        val storedPath = snapshot.chapters[chapterId]
+        if (storedPath == null || !isSafeStoredChapterPath(storedPath)) {
             result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                 DownloadRecoveryUnresolvedReason.INSUFFICIENT_PATH_EVIDENCE,
-                diagnostic.sourceFolder.orEmpty(),
-                diagnostic.seriesFolder.orEmpty(),
+                pathDiagnostic.sourceFolder.orEmpty(),
+                pathDiagnostic.seriesFolder.orEmpty(),
                 evidence = "The stored chapter path is unavailable or unsafe.",
             )
-            return@forEach
+            continue
         }
-        val segments = path.split('/')
+
+        val segments = storedPath.split('/')
         if (segments.size != 3) {
             result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                 DownloadRecoveryUnresolvedReason.INSUFFICIENT_PATH_EVIDENCE,
@@ -75,17 +76,29 @@ internal fun diagnoseUnresolvedDownloadPathIndexOwners(
                 segments.getOrElse(1) { "" },
                 evidence = "The stored chapter path does not contain exactly three segments.",
             )
-            return@forEach
+            continue
         }
+
         val sourceFolder = segments[0]
         val seriesFolder = segments[1]
-
         val markerIdentity = parseTachiyomiChapterMarkerIdentity(chapterId)
-        val sourceId = when (diagnostic.issue) {
+
+        val sourceId = when (pathDiagnostic.issue) {
             DownloadPathIndexResolutionIssue.SOURCE_OWNER_MISSING -> {
                 if (markerIdentity != null) {
-                    val persistedName = sourceNames[markerIdentity.sourceId]?.takeIf { it.isNotBlank() }
-                    if (persistedName == null || !legacyDownloadFolderMatches(
+                    val persistedName = sourceNames[markerIdentity.sourceId]
+                        ?.takeIf { it.isNotBlank() }
+                    if (persistedName == null) {
+                        result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
+                            DownloadRecoveryUnresolvedReason.SOURCE_NAME_NOT_RECORDED,
+                            sourceFolder,
+                            seriesFolder,
+                            matchingSourceIds = listOf(markerIdentity.sourceId),
+                            evidence = "The marker contains a numeric Tachiyomi source ID, but no persisted SourceNames entry exists for it.",
+                        )
+                        continue
+                    }
+                    if (!legacyDownloadFolderMatches(
                             sourceFolder,
                             DownloadPathNaming.clean(persistedName, markerIdentity.sourceId),
                             markerIdentity.sourceId,
@@ -93,147 +106,182 @@ internal fun diagnoseUnresolvedDownloadPathIndexOwners(
                     ) {
                         result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                             DownloadRecoveryUnresolvedReason.SOURCE_NAME_DOES_NOT_MATCH_FOLDER,
-                            sourceFolder, seriesFolder,
+                            sourceFolder,
+                            seriesFolder,
                             matchingSourceIds = listOf(markerIdentity.sourceId),
-                            evidence = "The numeric Tachiyomi source ID is present in the marker, but its persisted source name does not corroborate this folder.",
+                            evidence = "The marker source ID has a persisted name, but that name does not corroborate the stored source folder.",
                         )
-                        return@forEach
+                        continue
                     }
-                    if (snapshot.sources.containsKey(markerIdentity.sourceId)) {
+                    val existingFolder = snapshot.sources[markerIdentity.sourceId]
+                    if (existingFolder != null) {
                         result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                             DownloadRecoveryUnresolvedReason.SOURCE_ID_ALREADY_MAPPED_ELSEWHERE,
-                            sourceFolder, seriesFolder,
+                            sourceFolder,
+                            seriesFolder,
                             matchingSourceIds = listOf(markerIdentity.sourceId),
-                            evidence = "The marker source ID is already present in the source map, so the missing-owner diagnosis conflicts with the current snapshot.",
+                            evidence = "The marker source ID is already mapped to '$existingFolder'.",
                         )
-                        return@forEach
+                        continue
                     }
                     markerIdentity.sourceId
                 } else {
                     if (hasNumericTachiyomiMarkerPrefix(chapterId)) {
                         result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                             DownloadRecoveryUnresolvedReason.INSUFFICIENT_PATH_EVIDENCE,
-                            sourceFolder, seriesFolder,
+                            sourceFolder,
+                            seriesFolder,
                             evidence = "The marker has a numeric Tachiyomi prefix but its URL is malformed or unsupported.",
                         )
-                        return@forEach
+                        continue
                     }
-                val matchingIds = sourceNames.asSequence()
-                    .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() }
-                    .filter { (id, name) ->
-                        legacyDownloadFolderMatches(
-                            sourceFolder,
-                            DownloadPathNaming.clean(name, id),
-                            id,
-                        )
-                    }
-                    .map { it.key }
-                    .distinct()
-                    .sorted()
-                    .toList()
 
-                when {
-                    matchingIds.isEmpty() && sourceNames.values.none { it.isNotBlank() } -> {
-                        result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
-                            DownloadRecoveryUnresolvedReason.SOURCE_NAME_NOT_RECORDED,
-                            sourceFolder, seriesFolder,
-                            evidence = "No nonblank persisted SourceNames entries are available.",
-                        )
-                        return@forEach
-                    }
-                    matchingIds.isEmpty() -> {
-                        result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
-                            DownloadRecoveryUnresolvedReason.SOURCE_NAME_DOES_NOT_MATCH_FOLDER,
-                            sourceFolder, seriesFolder,
-                            evidence = "Persisted source names exist, but none matches the stored source folder under the download naming policy.",
-                        )
-                        return@forEach
-                    }
-                    matchingIds.size > 1 -> {
-                        result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
-                            DownloadRecoveryUnresolvedReason.SOURCE_NAME_AMBIGUOUS,
-                            sourceFolder, seriesFolder,
-                            matchingSourceIds = matchingIds,
-                            evidence = "More than one persisted source ID maps to this folder name.",
-                        )
-                        return@forEach
-                    }
-                    else -> {
-                        val matched = matchingIds.single()
-                        val existingFolder = snapshot.sources[matched]
-                        if (existingFolder != null) {
-                            result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
-                                DownloadRecoveryUnresolvedReason.SOURCE_ID_ALREADY_MAPPED_ELSEWHERE,
-                                sourceFolder, seriesFolder,
-                                matchingSourceIds = matchingIds,
-                                evidence = "The uniquely matching source ID is already mapped to '$existingFolder'.",
+                    val matchingIds = sourceNames.asSequence()
+                        .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() }
+                        .filter { (id, name) ->
+                            legacyDownloadFolderMatches(
+                                sourceFolder,
+                                DownloadPathNaming.clean(name, id),
+                                id,
                             )
-                            return@forEach
                         }
-                        matched
-                    }
+                        .map { it.key }
+                        .distinct()
+                        .sorted()
+                        .toList()
+
+                    when {
+                        matchingIds.isEmpty() && sourceNames.values.none { it.isNotBlank() } -> {
+                            result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
+                                DownloadRecoveryUnresolvedReason.SOURCE_NAME_NOT_RECORDED,
+                                sourceFolder,
+                                seriesFolder,
+                                evidence = "No nonblank persisted SourceNames entries are available.",
+                            )
+                            continue
+                        }
+                        matchingIds.isEmpty() -> {
+                            result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
+                                DownloadRecoveryUnresolvedReason.SOURCE_NAME_DOES_NOT_MATCH_FOLDER,
+                                sourceFolder,
+                                seriesFolder,
+                                evidence = "Persisted source names exist, but none matches the stored source folder under the download naming policy.",
+                            )
+                            continue
+                        }
+                        matchingIds.size > 1 -> {
+                            result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
+                                DownloadRecoveryUnresolvedReason.SOURCE_NAME_AMBIGUOUS,
+                                sourceFolder,
+                                seriesFolder,
+                                matchingSourceIds = matchingIds,
+                                evidence = "More than one persisted source ID maps to this folder name.",
+                            )
+                            continue
+                        }
+                        else -> {
+                            val matched = matchingIds.single()
+                            val existingFolder = snapshot.sources[matched]
+                            if (existingFolder != null) {
+                                result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
+                                    DownloadRecoveryUnresolvedReason.SOURCE_ID_ALREADY_MAPPED_ELSEWHERE,
+                                    sourceFolder,
+                                    seriesFolder,
+                                    matchingSourceIds = matchingIds,
+                                    evidence = "The uniquely matching source ID is already mapped to '$existingFolder'.",
+                                )
+                                continue
+                            }
+                            matched
+                        }
                     }
                 }
             }
+
             DownloadPathIndexResolutionIssue.SERIES_OWNER_MISSING -> {
-                diagnostic.sourceId ?: run {
+                val resolvedSourceId = pathDiagnostic.sourceId
+                if (resolvedSourceId == null) {
                     result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                         DownloadRecoveryUnresolvedReason.INSUFFICIENT_PATH_EVIDENCE,
-                        sourceFolder, seriesFolder,
-                        evidence = "The diagnostic does not contain a uniquely resolved source ID.",
+                        sourceFolder,
+                        seriesFolder,
+                        evidence = "The path-index diagnostic does not contain a uniquely resolved source ID.",
                     )
-                    return@forEach
+                    continue
                 }
+                if (markerIdentity != null && markerIdentity.sourceId != resolvedSourceId) {
+                    result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
+                        DownloadRecoveryUnresolvedReason.INSUFFICIENT_PATH_EVIDENCE,
+                        sourceFolder,
+                        seriesFolder,
+                        matchingSourceIds = listOf(resolvedSourceId, markerIdentity.sourceId).sorted(),
+                        evidence = "The chapter marker source ID conflicts with the uniquely resolved path-index source ID.",
+                    )
+                    continue
+                }
+                resolvedSourceId
             }
-            else -> return@forEach
+
+            else -> continue
         }
 
         val sourceSeries = libraryEntries.filter {
             it.sourceId == sourceId && it.seriesId.isNotBlank() && it.title.isNotBlank()
-        }
+        }.distinctBy { it.seriesId }
+
         if (sourceSeries.isEmpty()) {
             result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                 DownloadRecoveryUnresolvedReason.LIBRARY_HAS_NO_SERIES_FOR_SOURCE,
-                sourceFolder, seriesFolder,
+                sourceFolder,
+                seriesFolder,
                 matchingSourceIds = listOf(sourceId),
                 evidence = "No nonblank Library series entry is stored for this source ID.",
             )
-            return@forEach
+            continue
         }
 
         val urlMatchedSeries = markerIdentity?.let { identity ->
             sourceSeries.filter { entry ->
                 tachiyomiSeriesUrlRelation(identity, entry.seriesId) != null
             }
-        }.orEmpty()
-        val matchingSeries = if (urlMatchedSeries.isNotEmpty()) urlMatchedSeries else {
+        }.orEmpty().distinctBy { it.seriesId }
+
+        if (urlMatchedSeries.size > 1) {
+            result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
+                DownloadRecoveryUnresolvedReason.LIBRARY_SERIES_URL_AMBIGUOUS,
+                sourceFolder,
+                seriesFolder,
+                matchingSourceIds = listOf(sourceId),
+                matchingSeriesIds = urlMatchedSeries.map { it.seriesId }.sorted(),
+                evidence = "The chapter marker URL is a valid relationship to multiple source-qualified Library series IDs.",
+            )
+            continue
+        }
+
+        val matchingSeries = if (urlMatchedSeries.size == 1) {
+            urlMatchedSeries
+        } else {
             sourceSeries.filter { entry ->
                 legacyDownloadFolderMatches(
                     seriesFolder,
                     DownloadPathNaming.clean(entry.title, "Unknown series"),
                     "$sourceId|${entry.seriesId}",
                 )
-            }
-        }.distinctBy { it.seriesId }.sortedBy { it.seriesId }
+            }.distinctBy { it.seriesId }.sortedBy { it.seriesId }
+        }
 
         when {
-            urlMatchedSeries.distinctBy { it.seriesId }.size > 1 -> result[chapterId] =
-                DownloadRecoveryUnresolvedDiagnostic(
-                    DownloadRecoveryUnresolvedReason.LIBRARY_SERIES_URL_AMBIGUOUS,
-                    sourceFolder, seriesFolder,
-                    matchingSourceIds = listOf(sourceId),
-                    matchingSeriesIds = urlMatchedSeries.map { it.seriesId }.distinct().sorted(),
-                    evidence = "The chapter marker URL is a valid relationship to multiple source-qualified Library series IDs.",
-                )
             matchingSeries.isEmpty() -> result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                 DownloadRecoveryUnresolvedReason.LIBRARY_SERIES_TITLE_NOT_MATCHED,
-                sourceFolder, seriesFolder,
+                sourceFolder,
+                seriesFolder,
                 matchingSourceIds = listOf(sourceId),
-                evidence = "Library contains ${sourceSeries.size} series for this source, but no sanitized title matches the stored series folder.",
+                evidence = "Library contains ${sourceSeries.size} series for this source, but neither marker URL identity nor a sanitized title matches the stored series folder.",
             )
             matchingSeries.size > 1 -> result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                 DownloadRecoveryUnresolvedReason.LIBRARY_SERIES_TITLE_AMBIGUOUS,
-                sourceFolder, seriesFolder,
+                sourceFolder,
+                seriesFolder,
                 matchingSourceIds = listOf(sourceId),
                 matchingSeriesIds = matchingSeries.map { it.seriesId },
                 evidence = "Multiple source-qualified Library series titles match the stored folder.",
@@ -244,7 +292,8 @@ internal fun diagnoseUnresolvedDownloadPathIndexOwners(
                 if (existingFolder != null) {
                     result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                         DownloadRecoveryUnresolvedReason.SERIES_ID_ALREADY_MAPPED,
-                        sourceFolder, seriesFolder,
+                        sourceFolder,
+                        seriesFolder,
                         matchingSourceIds = listOf(sourceId),
                         matchingSeriesIds = listOf(entry.seriesId),
                         evidence = "The matching Library series ID is already mapped to '$existingFolder'.",
@@ -252,14 +301,16 @@ internal fun diagnoseUnresolvedDownloadPathIndexOwners(
                 } else {
                     result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                         DownloadRecoveryUnresolvedReason.SUPPLEMENTAL_MATCH_NOT_PRODUCED,
-                        sourceFolder, seriesFolder,
+                        sourceFolder,
+                        seriesFolder,
                         matchingSourceIds = listOf(sourceId),
                         matchingSeriesIds = listOf(entry.seriesId),
-                        evidence = "A unique source and Library series candidate exists, but the original supplemental resolver did not produce a candidate. Review its matching and folder-name evidence.",
+                        evidence = "A unique source and Library series candidate exists, but the supplemental resolver did not produce a candidate. Review its matching and folder-name evidence.",
                     )
                 }
             }
         }
     }
+
     return result
 }
