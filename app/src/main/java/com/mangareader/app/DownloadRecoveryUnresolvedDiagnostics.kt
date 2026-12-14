@@ -8,6 +8,7 @@ internal enum class DownloadRecoveryUnresolvedReason(val label: String) {
     LIBRARY_HAS_NO_SERIES_FOR_SOURCE("Library has no series for the source"),
     LIBRARY_SERIES_TITLE_NOT_MATCHED("No Library series title matches folder"),
     LIBRARY_SERIES_TITLE_AMBIGUOUS("Multiple Library series titles match folder"),
+    LIBRARY_SERIES_URL_AMBIGUOUS("Multiple Library series URLs match chapter marker"),
     SERIES_ID_ALREADY_MAPPED("Matching series ID is already mapped"),
     SUPPLEMENTAL_MATCH_NOT_PRODUCED("Unique supplemental metadata match did not produce a candidate"),
     INSUFFICIENT_PATH_EVIDENCE("Path evidence is insufficient"),
@@ -216,6 +217,14 @@ internal fun diagnoseUnresolvedDownloadPathIndexOwners(
         }.distinctBy { it.seriesId }.sortedBy { it.seriesId }
 
         when {
+            urlMatchedSeries.distinctBy { it.seriesId }.size > 1 -> result[chapterId] =
+                DownloadRecoveryUnresolvedDiagnostic(
+                    DownloadRecoveryUnresolvedReason.LIBRARY_SERIES_URL_AMBIGUOUS,
+                    sourceFolder, seriesFolder,
+                    matchingSourceIds = listOf(sourceId),
+                    matchingSeriesIds = urlMatchedSeries.map { it.seriesId }.distinct().sorted(),
+                    evidence = "The chapter marker URL is a valid relationship to multiple source-qualified Library series IDs.",
+                )
             matchingSeries.isEmpty() -> result[chapterId] = DownloadRecoveryUnresolvedDiagnostic(
                 DownloadRecoveryUnresolvedReason.LIBRARY_SERIES_TITLE_NOT_MATCHED,
                 sourceFolder, seriesFolder,
