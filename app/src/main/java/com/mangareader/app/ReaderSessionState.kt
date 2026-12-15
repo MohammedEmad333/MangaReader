@@ -1,6 +1,7 @@
 package com.mangareader.app
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +24,10 @@ internal class ReaderSessionState {
         private set
 
     private var loadJob: Job? = null
+    private var preloadJob: Job? = null
+    private var preloadSource: Source? = null
+    private var preloadChapters: List<Chapter> = emptyList()
+    private var preloadedChapterId: String? = null
     private var loadSequence = 0
     private var rootLoadingCallback: ((Boolean) -> Unit)? = null
 
@@ -56,6 +61,14 @@ internal class ReaderSessionState {
         } else emptyList()
         onClearError()
         loadJob?.cancel()
+        // A preload in flight for this very chapter is cut short too: its page
+        // list and finished pages are already cached, and the loader below
+        // writes through its own temporary files, so nothing is lost or torn.
+        preloadJob?.cancel()
+        preloadJob = null
+        if (retryAt == null) preloadedChapterId = null
+        preloadSource = source
+        preloadChapters = chapters
         // Release the previous screen's loading indicator before replacing its callback.
         rootLoadingCallback?.invoke(false)
         rootLoadingCallback = null
@@ -129,9 +142,38 @@ internal class ReaderSessionState {
         }
     }
 
+    /**
+     * Warm the chapter after the one on screen. Called by the reader when
+     * [shouldPreloadNextChapter] says so; runs at most once per opened chapter
+     * and is cancelled by opening another chapter or closing the reader.
+     */
+    fun preloadNext(scope: CoroutineScope) {
+        val index = chapterIndex ?: return
+        val source = preloadSource ?: return
+        val next = preloadChapters.getOrNull(index + 1) ?: return
+        if (preloadedChapterId == next.id || preloadJob?.isActive == true) return
+        preloadedChapterId = next.id
+        preloadJob = scope.launch {
+            try {
+                source.preloadChapter(next)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // Nobody waits on a preload; opening the chapter reports
+                // the real failure if there is one.
+                Log.w(TAG, "Next-chapter preload failed for ${next.id}", error)
+            }
+        }
+    }
+
     fun close() {
         loadJob?.cancel()
         loadJob = null
+        preloadJob?.cancel()
+        preloadJob = null
+        preloadSource = null
+        preloadChapters = emptyList()
+        preloadedChapterId = null
         loadSequence++
         rootLoadingCallback?.invoke(false)
         rootLoadingCallback = null
@@ -139,5 +181,9 @@ internal class ReaderSessionState {
         chapterIndex = null
         activeIdentity = null
         pages = emptyList()
+    }
+
+    private companion object {
+        const val TAG = "ReaderSessionState"
     }
 }

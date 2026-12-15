@@ -14,10 +14,10 @@ Compatibility surface used by Tachiyomi/Mihon-style manga extension APKs and Ani
 
 - **Library** — saved series, categories, counts, filtering, refresh, and migration.
 - **Sources** — extension discovery/loading, source preferences, browse/search/filter flows, and network diagnostics.
-- **Reader** — manga page loading, zoom/swipe behavior, resume position, read state, and reader preferences.
+- **Reader** — manga page loading, zoom/swipe behavior, resume position, read state, reader preferences, and next-chapter preloading ([ADR 0014](adr/0014-bounded-reader-page-cache-and-chapter-preload.md)).
 - **Anime playback** — Aniyomi episode/video resolution, stream selection, Media3 playback, subtitles, playback progress/completion, watch history, audio focus, retry handling, and picture-in-picture.
 - **Downloads** — queueing, foreground service execution, readable storage paths, local covers, and reconciliation.
-- **Persistence** — SharedPreferences-backed stores, JSON indexes, filesystem caches, and backup/restore.
+- **Persistence** — SharedPreferences-backed stores, JSON indexes, filesystem caches, and backup/restore. Online chapter pages live in the bounded reader page cache (`ReaderPageCache`), pruned once per process.
 - **Background work** — foreground services for long-running network work and WorkManager for scheduled backups.
 
 ## Compatibility constraints
@@ -47,6 +47,12 @@ Current maintenance priorities:
 - Historical implementation notes and superseded designs live under `docs/archive/` and should not be treated as current architecture documentation.
 
 Refactors should remain behavior-preserving and land behind passing tests/builds.
+
+## Performance
+
+Measured baselines, the benchmark procedure, and the comparison with Mihon that
+drove recent performance work are in [PERFORMANCE.md](PERFORMANCE.md). Startup
+cost is also visible on-device through `StartupTimings`.
 
 ## Testing strategy
 

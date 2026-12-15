@@ -23,6 +23,7 @@ internal fun ReaderRoute(
     chapterIndex: Int,
     onOpenChapter: (Int) -> Unit,
     onRetryPage: (Int) -> Unit,
+    onPreloadNext: () -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -46,6 +47,15 @@ internal fun ReaderRoute(
                 }
                 if (complete) ReadState.setRead(context, chapterKey, true)
             }
+        }
+
+        // Near the end of a fully streamed chapter, start on the next one so
+        // turning the chapter doesn't begin with a page-list request.
+        val preloadDue = shouldPreloadNextChapter(
+            observedPage, total, stillLoading, hasNext = chapterIndex < chapters.size - 1
+        )
+        LaunchedEffect(preloadDue) {
+            if (preloadDue) onPreloadNext()
         }
 
         ReaderScreen(

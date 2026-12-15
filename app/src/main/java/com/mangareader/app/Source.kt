@@ -81,6 +81,15 @@ interface Source {
     }
 
     /**
+     * Warm the cache for a chapter the reader is likely to open next: its page
+     * list and first few images. Best effort and cancellable; it must never
+     * throw anything but cancellation, because nobody is waiting on it. The
+     * default does nothing, which is right for sources whose pages are already
+     * local. See [shouldPreloadNextChapter].
+     */
+    suspend fun preloadChapter(chapter: Chapter) {}
+
+    /**
      * Whether chapters from this source can be downloaded for offline reading.
      * False for sources that are already local, like a folder of CBZs.
      */

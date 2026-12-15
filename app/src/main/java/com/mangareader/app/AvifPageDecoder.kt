@@ -12,6 +12,8 @@ import coil.size.pxOrElse
 import com.radzivon.bartoshyk.avif.coder.HeifCoder
 import com.radzivon.bartoshyk.avif.coder.ScaleMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -49,7 +51,11 @@ internal class AvifPageDecoder(
     private val result: SourceResult,
     private val options: Options,
 ) : Decoder {
-    override suspend fun decode(): DecodeResult? = withContext(Dispatchers.IO) {
+    override suspend fun decode(): DecodeResult? = decodePermits.withPermit {
+        withContext(Dispatchers.IO) { decodeNow() }
+    }
+
+    private fun decodeNow(): DecodeResult {
         val data = result.source.source().readByteArray()
         val coder = HeifCoder()
         val bitmap = if (options.size == Size.ORIGINAL) {
@@ -68,7 +74,19 @@ internal class AvifPageDecoder(
                 coder.decode(data)
             }
         }
-        DecodeResult(BitmapDrawable(options.context.resources, bitmap), isSampled = options.size != Size.ORIGINAL)
+        return DecodeResult(BitmapDrawable(options.context.resources, bitmap), isSampled = options.size != Size.ORIGINAL)
+    }
+
+    private companion object {
+        /**
+         * Each AVIF decode holds the whole compressed file *and* the full
+         * native output at once, and nothing else bounded how many ran: a
+         * fast flip through an AVIF gallery, or the page picker's previews,
+         * started one per visible request. Coil bounds its own BitmapFactory
+         * decoder the same way (four at a time); AVIF pages are larger and
+         * costlier, so two.
+         */
+        val decodePermits = Semaphore(2)
     }
 
     class Factory : Decoder.Factory {

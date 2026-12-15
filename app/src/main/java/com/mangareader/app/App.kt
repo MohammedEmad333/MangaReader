@@ -76,6 +76,16 @@ class App : Application(), ImageLoaderFactory {
         thread(name = "anime-download-reconcile", isDaemon = true) {
             AnimeDirectDownloadReconciler.reconcileAll(this)
         }
+        // Bound the online page cache once per process, off the main thread.
+        // Runs before any reader can open, and ReaderPageCache re-checks each
+        // folder against the ones the reader has opened since.
+        thread(name = "reader-page-cache-prune", isDaemon = true, priority = Thread.MIN_PRIORITY) {
+            try {
+                ReaderPageCache.prune(this)
+            } catch (error: Exception) {
+                android.util.Log.w("App", "Reader page cache prune failed", error)
+            }
+        }
     }
 
     /**

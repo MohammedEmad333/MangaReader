@@ -1,6 +1,7 @@
 package com.mangareader.app
 
 import android.content.Context
+import android.util.Log
 import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.SChapter
@@ -55,7 +56,10 @@ internal class TachiyomiPageLoader(
             return@coroutineScope
         }
 
-        val pages = cappedPageList(sChapter)
+        // The reader path may reuse a page list the preloader fetched moments
+        // ago; downloads always ask the source, since they persist the result.
+        val pages = (if (persist) null else preloadedPageLists.take(preloadKey(chapter)))
+            ?: cappedPageList(sChapter)
         if (persist) {
             val stored = Downloads.dirFor(context, chapter.id)
             val marker = File(stored, ".complete")
@@ -73,7 +77,7 @@ internal class TachiyomiPageLoader(
         val dir = if (persist) {
             Downloads.dirFor(context, chapter.id)
         } else {
-            Downloads.cacheDirFor(context, chapter.id)
+            Downloads.cacheDirFor(context, chapter.id).also(ReaderPageCache::markUsed)
         }
         dir.mkdirs()
 
@@ -213,6 +217,42 @@ internal class TachiyomiPageLoader(
         }
     }
 
+    /**
+     * Fetch the page list and the first [count] images of [chapter] into the
+     * reader page cache, so opening it next is immediate. Best effort: it stops
+     * at the first failure and leaves the real load to report errors, which is
+     * where the reader is looking. See [shouldPreloadNextChapter].
+     */
+    suspend fun preloadLeadingPages(chapter: Chapter, count: Int) {
+        if (Downloads.isComplete(context, chapter.id)) return
+        val sChapter = chapter.handle as? SChapter ?: return
+        val key = preloadKey(chapter)
+        val pages = try {
+            cappedPageList(sChapter)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Next-chapter preload could not list pages of ${chapter.id}", error)
+            return
+        }
+        preloadedPageLists.put(key, pages)
+        val dir = Downloads.cacheDirFor(context, chapter.id)
+        ReaderPageCache.markUsed(dir)
+        val hostFailures = ConcurrentHashMap<String, Int>()
+        for (index in 0 until minOf(count, pages.size)) {
+            try {
+                downloadPage(pages[index], dir, index, hostFailures)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "Next-chapter preload stopped at page $index of ${chapter.id}", error)
+                return
+            }
+        }
+    }
+
+    private fun preloadKey(chapter: Chapter): String = "${delegate.id}\u0000${chapter.id}"
+
     private suspend fun cappedPageList(sChapter: SChapter): List<TachiPage> {
         val pages = try {
             withTimeout(PAGE_LIST_TIMEOUT_MS) {
@@ -329,7 +369,19 @@ internal class TachiyomiPageLoader(
             ).execute().body!!
         }
 
-        val partial = File(dir, "%04d.part".format(index))
+        // A unique temporary name per transfer: the next-chapter preloader and
+        // the reader can fetch the same page at once (the reader opened the
+        // chapter while its preload was mid-transfer), and two writers sharing
+        // one .part file would interleave into a corrupt image. Each writes
+        // its own file and the atomic rename publishes a complete one.
+        val partial = try {
+            File.createTempFile("%04d.".format(index), ".part", dir)
+        } catch (error: IOException) {
+            // Unlike the old fixed name this can throw (folder removed by
+            // "clear page cache", storage full); never leak the open response.
+            body.close()
+            throw error
+        }
         try {
             body.byteStream().use { input ->
                 partial.outputStream().use { output ->
@@ -373,6 +425,10 @@ internal class TachiyomiPageLoader(
             startsWith("127.")
 
     private companion object {
+        const val TAG = "TachiyomiPageLoader"
+
+        /** Shared by every loader instance: the source adapter may be rebuilt between chapters. */
+        val preloadedPageLists = PageListMemo<List<TachiPage>>(PRELOADED_PAGE_LIST_TTL_MS, capacity = 4)
         const val PAGE_CONCURRENCY = 2
         const val PAGE_ATTEMPTS = 3
         const val PAGE_LIST_MAX = 2000
