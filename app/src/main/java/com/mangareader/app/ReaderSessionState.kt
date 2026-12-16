@@ -1,6 +1,7 @@
 package com.mangareader.app
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +24,20 @@ internal class ReaderSessionState {
         private set
 
     private var loadJob: Job? = null
+    private var preloadJob: Job? = null
+    private var preloadSource: Source? = null
+    private var preloadChapters: List<Chapter> = emptyList()
+    private var preloadedChapterId: String? = null
+
+    /**
+     * Page-cache protection for the chapter on screen, held from open until
+     * another chapter opens or the reader closes: a finished chapter can stay
+     * on screen for hours after its loader returned.
+     */
+    private var chapterLease: ReaderPageCacheLease? = null
+
+    /** Protection for the preloaded next chapter, until it is opened or abandoned. */
+    private var preloadLease: ReaderPageCacheLease? = null
     private var loadSequence = 0
     private var rootLoadingCallback: ((Boolean) -> Unit)? = null
 
@@ -56,6 +71,29 @@ internal class ReaderSessionState {
         } else emptyList()
         onClearError()
         loadJob?.cancel()
+        // Take the new chapter's lease before dropping the old ones, so
+        // reopening the same chapter, or opening the one just preloaded,
+        // never leaves its folder unprotected in between.
+        val cacheKey = ReaderPageCache.keyFor(chapter.id)
+        if (chapterLease?.key != cacheKey || chapterLease?.isReleased != false) {
+            val previous = chapterLease
+            chapterLease = ReaderPageCache.acquire(cacheKey)
+            previous?.close()
+        }
+        // A preload in flight is cut short: opening any chapter, or retrying a
+        // page, must not compete with it. Its finished pages stay cached, and
+        // transfers are serialized per file, so nothing is lost or torn. One
+        // cut short before finishing may run again for the same chapter.
+        val preloadInterrupted = preloadJob?.isActive == true
+        preloadJob?.cancel()
+        preloadJob = null
+        if (retryAt == null || preloadInterrupted) preloadedChapterId = null
+        if (retryAt == null) {
+            preloadLease?.close()
+            preloadLease = null
+        }
+        preloadSource = source
+        preloadChapters = chapters
         // Release the previous screen's loading indicator before replacing its callback.
         rootLoadingCallback?.invoke(false)
         rootLoadingCallback = null
@@ -129,9 +167,52 @@ internal class ReaderSessionState {
         }
     }
 
+    /**
+     * Warm the chapter after the one on screen. Called by the reader once
+     * [shouldPreloadNextChapter] and [isChapterReadyForPreload] agree for
+     * [currentChapterId]; runs at most once per opened chapter and is
+     * cancelled by opening another chapter, retrying a page, or closing.
+     *
+     * Ignored when the session has moved on since the reader asked (another
+     * chapter, a load in progress), so a late call never preloads the wrong
+     * chapter.
+     */
+    fun preloadNext(scope: CoroutineScope, currentChapterId: String) {
+        val index = chapterIndex ?: return
+        if (loading || activeIdentity?.chapterId != currentChapterId) return
+        val source = preloadSource ?: return
+        val next = preloadChapters.getOrNull(index + 1) ?: return
+        if (preloadedChapterId == next.id || preloadJob?.isActive == true) return
+        preloadedChapterId = next.id
+        val lease = ReaderPageCache.acquire(ReaderPageCache.keyFor(next.id))
+        preloadLease?.close()
+        preloadLease = lease
+        preloadJob = scope.launch {
+            try {
+                source.preloadChapter(next)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // Nobody waits on a preload; opening the chapter reports
+                // the real failure if there is one.
+                Log.w(TAG, "Next-chapter preload failed for ${next.id}", error)
+            }
+        }
+    }
+
     fun close() {
         loadJob?.cancel()
         loadJob = null
+        preloadJob?.cancel()
+        preloadJob = null
+        preloadSource = null
+        preloadChapters = emptyList()
+        preloadedChapterId = null
+        // Both folders become evictable; their release schedules a prune.
+        preloadLease?.close()
+        preloadLease = null
+        chapterLease?.close()
+        chapterLease = null
         loadSequence++
         rootLoadingCallback?.invoke(false)
         rootLoadingCallback = null
@@ -139,5 +220,9 @@ internal class ReaderSessionState {
         chapterIndex = null
         activeIdentity = null
         pages = emptyList()
+    }
+
+    private companion object {
+        const val TAG = "ReaderSessionState"
     }
 }
