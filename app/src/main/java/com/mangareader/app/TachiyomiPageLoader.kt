@@ -12,6 +12,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -19,8 +22,12 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicReferenceArray
+import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
 import eu.kanade.tachiyomi.source.model.Page as TachiPage
 
@@ -58,8 +65,13 @@ internal class TachiyomiPageLoader(
 
         // The reader path may reuse a page list the preloader fetched moments
         // ago; downloads always ask the source, since they persist the result.
-        val pages = (if (persist) null else preloadedPageLists.take(preloadKey(chapter)))
-            ?: cappedPageList(sChapter)
+        val memoKey = preloadKey(chapter)
+        val memoized = if (persist) null else preloadedPageLists.take(memoKey)
+        val pages = memoized ?: cappedPageList(sChapter).also {
+            // A preload cancelled by this very open may still have stored its
+            // list after the take above missed; this fresh list supersedes it.
+            if (!persist) preloadedPageLists.remove(memoKey)
+        }
         if (persist) {
             val stored = Downloads.dirFor(context, chapter.id)
             val marker = File(stored, ".complete")
@@ -77,14 +89,21 @@ internal class TachiyomiPageLoader(
         val dir = if (persist) {
             Downloads.dirFor(context, chapter.id)
         } else {
-            Downloads.cacheDirFor(context, chapter.id).also(ReaderPageCache::markUsed)
+            Downloads.cacheDirFor(context, chapter.id)
         }
-        dir.mkdirs()
-
+        // Held for the whole transfer, so a prune or a manual clear can never
+        // remove files this load is writing. The reader session holds its own
+        // lease on the chapter it displays, which outlives this one.
+        val recovery = StaleUrlRecovery(chapter, sChapter, pages)
         val done = arrayOfNulls<File>(pages.size)
+        val firstError = AtomicReference<Throwable?>(null)
+        val cacheLease = if (persist) null else ReaderPageCache.acquire(dir.name)
+        try {
+        dir.mkdirs()
+        if (!persist) ReaderPageCache.touch(dir)
+        discardAbandonedPartials(dir)
         onUpdate(done.toList())
 
-        val firstError = AtomicReference<Throwable?>(null)
         val priorityKey = chapterKeyOf("tachi:${delegate.id}", chapter)
         val priorityTicket = if (persist) null else ReaderPagePriority.begin(priorityKey, startAt)
         val started = mutableSetOf<Int>()
@@ -108,7 +127,7 @@ internal class TachiyomiPageLoader(
             chunk.map { index ->
                 async {
                     val outcome = try {
-                        Result.success(downloadPage(pages[index], dir, index, hostFailures))
+                        Result.success(downloadPage(recovery, index, dir, hostFailures))
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -125,7 +144,7 @@ internal class TachiyomiPageLoader(
                 failedSoFar += results.count { (_, file, _) -> file == null }
 
                 results.mapNotNull { (index, file, _) ->
-                    if (file != null) hostOf(pages[index].imageUrl) else null
+                    if (file != null) hostOf(recovery[index].imageUrl) else null
                 }.toSet().forEach { hostFailures.remove(it) }
             }
 
@@ -170,7 +189,7 @@ internal class TachiyomiPageLoader(
             for (index in retryOrder) {
                 if (hostFailures.values.any { it >= HOST_CONNECT_FAILURE_LIMIT }) break
                 val recovered = try {
-                    downloadPage(pages[index], dir, index, hostFailures)
+                    downloadPage(recovery, index, dir, hostFailures)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -184,6 +203,15 @@ internal class TachiyomiPageLoader(
         }
         } finally {
             if (priorityTicket != null) ReaderPagePriority.finish(priorityKey, priorityTicket)
+        }
+        } finally {
+            cacheLease?.close()
+            if (!persist) {
+                // Whatever a preload stored for this chapter meanwhile is superseded.
+                preloadedPageLists.remove(memoKey)
+                // The cache just grew by a chapter; enforce the budget soon (coalesced).
+                ReaderPageCache.requestPrune()
+            }
         }
 
         if (!persist) return@coroutineScope
@@ -204,16 +232,23 @@ internal class TachiyomiPageLoader(
             return Downloads.pages(context, chapter.id)
         }
 
-        val dir = Downloads.cacheDirFor(context, chapter.id).apply { mkdirs() }
+        val dir = Downloads.cacheDirFor(context, chapter.id)
         val hostFailures = ConcurrentHashMap<String, Int>()
-        return pages.mapIndexedNotNull { index, page ->
-            try {
-                downloadPage(page, dir, index, hostFailures)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
+        val lease = ReaderPageCache.acquire(dir.name)
+        try {
+            dir.mkdirs()
+            val fixed = PageSlots(pages)
+            return pages.indices.mapNotNull { index ->
+                try {
+                    downloadPage(fixed, index, dir, hostFailures)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
             }
+        } finally {
+            lease.close()
         }
     }
 
@@ -222,32 +257,51 @@ internal class TachiyomiPageLoader(
      * reader page cache, so opening it next is immediate. Best effort: it stops
      * at the first failure and leaves the real load to report errors, which is
      * where the reader is looking. See [shouldPreloadNextChapter].
+     *
+     * The page list is offered to the reader only if it is usable
+     * ([isMemoizablePageList]) and every leading page arrived: a failure may
+     * mean the list's image URLs are already bad, and a fresh request costs
+     * less than a broken chapter. It is stored last, after this preload has
+     * stopped touching its pages, and never by a cancelled preload.
      */
     suspend fun preloadLeadingPages(chapter: Chapter, count: Int) {
         if (Downloads.isComplete(context, chapter.id)) return
         val sChapter = chapter.handle as? SChapter ?: return
         val key = preloadKey(chapter)
-        val pages = try {
-            cappedPageList(sChapter)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w(TAG, "Next-chapter preload could not list pages of ${chapter.id}", error)
-            return
-        }
-        preloadedPageLists.put(key, pages)
         val dir = Downloads.cacheDirFor(context, chapter.id)
-        ReaderPageCache.markUsed(dir)
-        val hostFailures = ConcurrentHashMap<String, Int>()
-        for (index in 0 until minOf(count, pages.size)) {
-            try {
-                downloadPage(pages[index], dir, index, hostFailures)
+        val lease = ReaderPageCache.acquire(dir.name)
+        try {
+            val pages = try {
+                cappedPageList(sChapter)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Log.w(TAG, "Next-chapter preload stopped at page $index of ${chapter.id}", error)
+                Log.w(TAG, "Next-chapter preload could not list pages of ${chapter.id}", error)
                 return
             }
+            if (!isMemoizablePageList(pages, PAGE_LIST_MAX)) {
+                Log.w(TAG, "Next-chapter preload got an unusable page list (${pages.size} pages) for ${chapter.id}")
+                return
+            }
+            dir.mkdirs()
+            ReaderPageCache.touch(dir)
+            val fixed = PageSlots(pages)
+            val hostFailures = ConcurrentHashMap<String, Int>()
+            for (index in 0 until minOf(count, pages.size)) {
+                try {
+                    downloadPage(fixed, index, dir, hostFailures)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w(TAG, "Next-chapter preload stopped at page $index of ${chapter.id}", error)
+                    return
+                }
+            }
+            coroutineContext.ensureActive()
+            preloadedPageLists.put(key, pages)
+        } finally {
+            lease.close()
+            ReaderPageCache.requestPrune()
         }
     }
 
@@ -299,38 +353,100 @@ internal class TachiyomiPageLoader(
         return false
     }
 
-    private suspend fun downloadPage(
-        page: TachiPage,
-        dir: File,
-        index: Int,
-        hostFailures: ConcurrentHashMap<String, Int>,
-    ): File {
-        var attempt = 0
-        while (true) {
-            try {
-                return fetchPage(page, dir, index)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                attempt++
+    /** Where [downloadPage] reads a page from: fixed, or replaceable by a refresh. */
+    private open inner class PageSlots(pages: List<TachiPage>) {
+        protected val live = AtomicReferenceArray<TachiPage>(pages.toTypedArray())
 
-                val deadHost = isConnectFailure(e) &&
-                    hostOf(page.imageUrl)?.let { host ->
-                        hostFailures.merge(host, 1, Int::plus)!! >= CONNECT_RETRY_GIVE_UP_AT
-                    } == true
+        operator fun get(index: Int): TachiPage = live.get(index)
 
-                if (attempt >= PAGE_ATTEMPTS || !isTransient(e) || deadHost) {
-                    throw PageDownloadException(index, page.imageUrl, e)
-                }
+        /** Replace stale page information for [index]; true if something new was installed. */
+        open suspend fun refresh(index: Int): Boolean = false
+    }
 
-                recycleConnections()
-                delay(
-                    PAGE_RETRY_BASE_MS * (1L shl (attempt - 1)) +
-                        Random.nextLong(PAGE_RETRY_JITTER_MS)
-                )
+    /**
+     * Recovery for image URLs that went stale while a page list was held: a
+     * signed URL that expired between the preload and the open, or during a
+     * long chapter. Two ways, both bounded:
+     *
+     * - A page whose image URL this app resolved through `getImageUrl` (the
+     *   source lists reader pages, not images) is simply resolved again,
+     *   through the source's own API.
+     * - Otherwise the page list is fetched again, at most once per load, and
+     *   its page installed in place of the stale one only when
+     *   [pageListsAlign] proves the lists are the same pages in the same
+     *   order. If not, the page fails with its original error, as before.
+     *
+     * Images are still fetched with `HttpSource.getImage`, so the extension's
+     * own `imageRequest`, headers, cookies and interceptors (Cloudflare
+     * included) apply to the retried request unchanged.
+     */
+    private inner class StaleUrlRecovery(
+        private val chapter: Chapter,
+        private val sChapter: SChapter,
+        private val original: List<TachiPage>,
+    ) : PageSlots(original) {
+        private val listRefresh = Mutex()
+        private var listRefreshed = false
+        private var refreshedList: List<TachiPage>? = null
+
+        override suspend fun refresh(index: Int): Boolean {
+            // Whatever the preloader left for this chapter is older still.
+            preloadedPageLists.remove(preloadKey(chapter))
+            val page = live.get(index)
+            if (delegate is HttpSource && page.url.isNotBlank() && resolvedImageUrls.containsKey(page)) {
+                page.imageUrl = null
+                return true
             }
+            val fresh = listRefresh.withLock {
+                if (!listRefreshed) {
+                    listRefreshed = true
+                    refreshedList = try {
+                        cappedPageList(sChapter).takeIf { pageListsAlign(original, it) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Could not refresh the page list of ${chapter.id}", error)
+                        null
+                    }
+                    if (refreshedList == null) {
+                        Log.w(TAG, "Refreshed page list of ${chapter.id} does not match; not reusing it")
+                    }
+                }
+                refreshedList
+            } ?: return false
+            val replacement = fresh[index]
+            if (replacement === page) return false
+            live.set(index, replacement)
+            return true
         }
     }
+
+    private suspend fun downloadPage(
+        slots: PageSlots,
+        index: Int,
+        dir: File,
+        hostFailures: ConcurrentHashMap<String, Int>,
+    ): File = fetchWithBoundedRecovery(
+        maxAttempts = PAGE_ATTEMPTS,
+        fetch = { fetchPage(slots[index], dir, index) },
+        isTransient = ::isTransient,
+        isDeadHost = { e ->
+            isConnectFailure(e) &&
+                hostOf(slots[index].imageUrl)?.let { host ->
+                    hostFailures.merge(host, 1, Int::plus)!! >= CONNECT_RETRY_GIVE_UP_AT
+                } == true
+        },
+        canRefresh = { e -> e is HttpException && isStaleImageUrlStatus(e.code) },
+        refresh = { slots.refresh(index) },
+        beforeRetry = { attempt ->
+            recycleConnections()
+            delay(
+                PAGE_RETRY_BASE_MS * (1L shl (attempt - 1)) +
+                    Random.nextLong(PAGE_RETRY_JITTER_MS)
+            )
+        },
+        giveUp = { e -> PageDownloadException(index, slots[index].imageUrl, e) },
+    )
 
     private fun isTransient(e: Throwable): Boolean = when (e) {
         is HttpException -> isRetryablePageHttpStatus(e.code)
@@ -339,69 +455,55 @@ internal class TachiyomiPageLoader(
     }
 
     private suspend fun fetchPage(page: TachiPage, dir: File, index: Int): File {
+        val target = File(dir, "%04d".format(index))
+        // One transfer per file: a reader and a preload asking for the same
+        // page share one download, and the second finds the first's file.
+        return pageTransfers.withLock(target.absolutePath) { transferPage(page, dir, index, target) }
+    }
+
+    private suspend fun transferPage(page: TachiPage, dir: File, index: Int, target: File): File {
         val http = delegate as? HttpSource
 
-        if (page.imageUrl.isNullOrEmpty() && http != null) {
-            page.imageUrl = http.getImageUrl(page)
-        }
-        page.imageUrl = page.imageUrl?.repointFromLoopback()
-
-        val target = File(dir, "%04d".format(index))
         if (target.exists()) {
             // A zero-byte file is also a failed previous download, not a cache hit.
-            if (target.length() > 0L &&
-                target.inputStream().use { input ->
-                    val prefix = input.readPagePrefix()
-                    !isObviouslyInvalidPage(prefix) && !isTruncatedKnownImage(prefix, target.length())
-                }
-            ) return target
+            if (isValidPublishedPage(target)) return target
             if (!target.delete()) {
                 throw IOException("Could not remove invalid cached chapter page")
             }
         }
 
+        if (page.imageUrl.isNullOrEmpty() && http != null) {
+            page.imageUrl = http.getImageUrl(page)
+            resolvedImageUrls[page] = Unit
+        }
+        page.imageUrl = page.imageUrl?.repointFromLoopback()
+
         val body = if (http != null) {
             http.getImage(page).body!!
         } else {
             val url = page.imageUrl ?: error("No image url for page $index")
-            fallbackClient.newCall(
+            val response = fallbackClient.newCall(
                 Request.Builder().url(url).build()
-            ).execute().body!!
+            ).execute()
+            if (!response.isSuccessful) {
+                // Same contract as HttpSource.getImage: an error status is an
+                // HttpException, not an error page saved and then rejected.
+                response.close()
+                throw HttpException(response.code)
+            }
+            response.body!!
         }
 
-        // A unique temporary name per transfer: the next-chapter preloader and
-        // the reader can fetch the same page at once (the reader opened the
-        // chapter while its preload was mid-transfer), and two writers sharing
-        // one .part file would interleave into a corrupt image. Each writes
-        // its own file and the atomic rename publishes a complete one.
-        val partial = try {
-            File.createTempFile("%04d.".format(index), ".part", dir)
-        } catch (error: IOException) {
-            // Unlike the old fixed name this can throw (folder removed by
-            // "clear page cache", storage full); never leak the open response.
-            body.close()
-            throw error
-        }
-        try {
-            body.byteStream().use { input ->
-                partial.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-            if (partial.inputStream().use { input ->
-                    val prefix = input.readPagePrefix()
-                    isObviouslyInvalidPage(prefix) || isTruncatedKnownImage(prefix, partial.length())
-                }) {
-                throw IOException("The source returned an HTML/JSON response instead of a chapter image")
-            }
-            if (!partial.renameTo(target)) {
-                throw IOException("Could not save the downloaded chapter page")
-            }
-            return target
-        } finally {
-            // Interrupted transfers and invalid CDN responses must not leave
-            // a stale temporary image for a later retry.
-            partial.delete()
+        // A unique temporary file per transfer, validated, then atomically
+        // renamed over the target; the response is closed on every path.
+        val context = coroutineContext
+        return publishPageAtomically(dir, index, target, body.byteStream()) { context.ensureActive() }
+    }
+
+    /** Remove temporary page files a killed process left behind. */
+    private fun discardAbandonedPartials(dir: File) {
+        runCatching {
+            abandonedPartials(dir, System.currentTimeMillis(), ABANDONED_PARTIAL_MS).forEach { it.delete() }
         }
     }
 
@@ -429,6 +531,19 @@ internal class TachiyomiPageLoader(
 
         /** Shared by every loader instance: the source adapter may be rebuilt between chapters. */
         val preloadedPageLists = PageListMemo<List<TachiPage>>(PRELOADED_PAGE_LIST_TTL_MS, capacity = 4)
+
+        /** Shared too: the reader and the preloader hold different loader instances. */
+        val pageTransfers = KeyedMutex()
+
+        /**
+         * Pages whose image URL this app resolved with `getImageUrl`, so a
+         * stale one can be resolved again the same way. Weak and by identity
+         * (Page does not override equals): it never keeps a page alive.
+         */
+        val resolvedImageUrls: MutableMap<TachiPage, Unit> = Collections.synchronizedMap(WeakHashMap())
+
+        /** A temporary page file untouched this long has no writer left. */
+        const val ABANDONED_PARTIAL_MS = 15L * 60 * 1000
         const val PAGE_CONCURRENCY = 2
         const val PAGE_ATTEMPTS = 3
         const val PAGE_LIST_MAX = 2000

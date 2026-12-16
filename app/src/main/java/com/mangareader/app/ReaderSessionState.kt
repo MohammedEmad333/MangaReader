@@ -28,6 +28,16 @@ internal class ReaderSessionState {
     private var preloadSource: Source? = null
     private var preloadChapters: List<Chapter> = emptyList()
     private var preloadedChapterId: String? = null
+
+    /**
+     * Page-cache protection for the chapter on screen, held from open until
+     * another chapter opens or the reader closes: a finished chapter can stay
+     * on screen for hours after its loader returned.
+     */
+    private var chapterLease: ReaderPageCacheLease? = null
+
+    /** Protection for the preloaded next chapter, until it is opened or abandoned. */
+    private var preloadLease: ReaderPageCacheLease? = null
     private var loadSequence = 0
     private var rootLoadingCallback: ((Boolean) -> Unit)? = null
 
@@ -61,12 +71,27 @@ internal class ReaderSessionState {
         } else emptyList()
         onClearError()
         loadJob?.cancel()
-        // A preload in flight for this very chapter is cut short too: its page
-        // list and finished pages are already cached, and the loader below
-        // writes through its own temporary files, so nothing is lost or torn.
+        // Take the new chapter's lease before dropping the old ones, so
+        // reopening the same chapter, or opening the one just preloaded,
+        // never leaves its folder unprotected in between.
+        val cacheKey = ReaderPageCache.keyFor(chapter.id)
+        if (chapterLease?.key != cacheKey || chapterLease?.isReleased != false) {
+            val previous = chapterLease
+            chapterLease = ReaderPageCache.acquire(cacheKey)
+            previous?.close()
+        }
+        // A preload in flight is cut short: opening any chapter, or retrying a
+        // page, must not compete with it. Its finished pages stay cached, and
+        // transfers are serialized per file, so nothing is lost or torn. One
+        // cut short before finishing may run again for the same chapter.
+        val preloadInterrupted = preloadJob?.isActive == true
         preloadJob?.cancel()
         preloadJob = null
-        if (retryAt == null) preloadedChapterId = null
+        if (retryAt == null || preloadInterrupted) preloadedChapterId = null
+        if (retryAt == null) {
+            preloadLease?.close()
+            preloadLease = null
+        }
         preloadSource = source
         preloadChapters = chapters
         // Release the previous screen's loading indicator before replacing its callback.
@@ -143,16 +168,25 @@ internal class ReaderSessionState {
     }
 
     /**
-     * Warm the chapter after the one on screen. Called by the reader when
-     * [shouldPreloadNextChapter] says so; runs at most once per opened chapter
-     * and is cancelled by opening another chapter or closing the reader.
+     * Warm the chapter after the one on screen. Called by the reader once
+     * [shouldPreloadNextChapter] and [isChapterReadyForPreload] agree for
+     * [currentChapterId]; runs at most once per opened chapter and is
+     * cancelled by opening another chapter, retrying a page, or closing.
+     *
+     * Ignored when the session has moved on since the reader asked (another
+     * chapter, a load in progress), so a late call never preloads the wrong
+     * chapter.
      */
-    fun preloadNext(scope: CoroutineScope) {
+    fun preloadNext(scope: CoroutineScope, currentChapterId: String) {
         val index = chapterIndex ?: return
+        if (loading || activeIdentity?.chapterId != currentChapterId) return
         val source = preloadSource ?: return
         val next = preloadChapters.getOrNull(index + 1) ?: return
         if (preloadedChapterId == next.id || preloadJob?.isActive == true) return
         preloadedChapterId = next.id
+        val lease = ReaderPageCache.acquire(ReaderPageCache.keyFor(next.id))
+        preloadLease?.close()
+        preloadLease = lease
         preloadJob = scope.launch {
             try {
                 source.preloadChapter(next)
@@ -174,6 +208,11 @@ internal class ReaderSessionState {
         preloadSource = null
         preloadChapters = emptyList()
         preloadedChapterId = null
+        // Both folders become evictable; their release schedules a prune.
+        preloadLease?.close()
+        preloadLease = null
+        chapterLease?.close()
+        chapterLease = null
         loadSequence++
         rootLoadingCallback?.invoke(false)
         rootLoadingCallback = null

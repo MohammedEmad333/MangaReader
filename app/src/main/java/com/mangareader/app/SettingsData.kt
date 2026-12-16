@@ -282,9 +282,9 @@ internal fun DataSettings() {
                 scope.launch {
                     try {
                         withContext(Dispatchers.IO) {
-                            runCatching {
-                                File(context.cacheDir, "pages").deleteRecursively()
-                            }
+                            // Lease-aware: the chapter open in the reader and any
+                            // load or preload in progress keep their folders.
+                            runCatching { ReaderPageCache.clear(context) }
                         }
                     } finally {
                         storageBusy = false

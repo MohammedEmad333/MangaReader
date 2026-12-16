@@ -18,11 +18,13 @@ internal const val PRELOAD_PAGE_COUNT = 3
 internal const val PRELOAD_TRIGGER_PAGES = 5
 
 /**
- * Whether the reader should start preloading the next chapter.
+ * Whether the reader is positioned for a next-chapter preload: a cheap check
+ * on counts alone, evaluated on every page turn.
  *
  * Only once the current chapter has finished streaming, so the preload never
  * competes with pages the reader is waiting for, and only near its end, so
  * opening a chapter and leaving after a page costs the source nothing extra.
+ * The reader must also confirm [isChapterReadyForPreload] before starting.
  */
 internal fun shouldPreloadNextChapter(
     observedPage: Int,
@@ -35,11 +37,41 @@ internal fun shouldPreloadNextChapter(
         observedPage >= totalPages - PRELOAD_TRIGGER_PAGES
 
 /**
+ * Whether every page slot of the chapter on screen holds a usable image.
+ *
+ * A finished stream can still contain failed slots; preloading the next
+ * chapter then would spend the source's patience on something the reader is
+ * not looking at while pages it is looking at are missing. Reads each file's
+ * first bytes: call it off the main thread.
+ */
+internal fun isChapterReadyForPreload(
+    pages: List<java.io.File?>,
+    isUsable: (java.io.File?) -> Boolean = ::isUsableReaderPage,
+): Boolean = pages.isNotEmpty() && pages.all(isUsable)
+
+/**
+ * Whether a page list fetched ahead of time may be kept for the reader.
+ *
+ * An extension can answer with an empty list (a transient site error it
+ * swallowed), with null entries (Java-typed lists), or with pages that name
+ * neither an image nor a page to resolve one from. Memoizing any of those
+ * would open the next chapter broken; not memoizing it costs one fresh
+ * request, which then reports the real problem where the reader shows it.
+ */
+internal fun isMemoizablePageList(
+    pages: List<eu.kanade.tachiyomi.source.model.Page?>,
+    maxPages: Int,
+): Boolean =
+    pages.isNotEmpty() && pages.size <= maxPages &&
+        pages.all { page -> page != null && (!page.imageUrl.isNullOrBlank() || page.url.isNotBlank()) }
+
+/**
  * Page lists fetched ahead of time, each used at most once.
  *
  * Short-lived on purpose: many sources sign or rotate image URLs, so a page
- * list is only trusted for [ttlMs]. Bounded to [capacity] entries; a reader
- * only ever needs the next chapter's.
+ * list is only trusted for [ttlMs] (and the loader still recovers a page
+ * whose URL expired sooner). Bounded to [capacity] entries; a reader only
+ * ever needs the next chapter's.
  */
 internal class PageListMemo<T>(
     private val ttlMs: Long,
@@ -66,6 +98,12 @@ internal class PageListMemo<T>(
         return entry.value.takeIf { clock() - entry.storedAt <= ttlMs }
     }
 
+    /** Drops the entry for [key], fresh or not: it is known to be stale. */
+    @Synchronized
+    fun remove(key: String) {
+        entries.remove(key)
+    }
+
     /** Whether a fresh entry exists, without consuming it. */
     @Synchronized
     fun contains(key: String): Boolean {
@@ -74,6 +112,9 @@ internal class PageListMemo<T>(
         entries.remove(key)
         return false
     }
+
+    @get:Synchronized
+    val size: Int get() = entries.size
 }
 
 internal const val PRELOADED_PAGE_LIST_TTL_MS = 15L * 60 * 1000

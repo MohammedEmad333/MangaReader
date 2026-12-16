@@ -85,7 +85,7 @@ internal fun RootTransientRoute(
             chapterIndex = chapterIndex,
             onOpenChapter = { actions.openChapter(it) },
             onRetryPage = { actions.retryChapterPage(chapterIndex, it) },
-            onPreloadNext = { readerSession.preloadNext(root.scope) },
+            onPreloadNext = { readerSession.preloadNext(root.scope, chapter.id) },
             onClose = {
                 ReaderSessionCheckpointStore.clear(context)
                 readerSession.close()
