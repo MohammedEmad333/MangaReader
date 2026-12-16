@@ -25,42 +25,98 @@ the ideas are implemented independently on Yomu's own structures.
 
 ## Decision
 
-**Bounded page cache (`ReaderPageCache`).** Once per process, on a
-low-priority background thread at startup, prune `cacheDir/pages`:
+**Bounded page cache with leases (`ReaderPageCache`).**
 
-- a folder unused for more than **7 days** is removed;
-- if the remainder exceeds **512 MiB**, least-recently-used folders are
-  removed until it fits;
-- a folder used in the last **hour**, or opened by the reader or preloader in
-  this process, is never removed, even if the budget cannot then be met.
+- *Leases.* Whoever reads or writes a chapter folder holds a
+  reference-counted, idempotently closable lease on it: the reader session
+  for the chapter on screen (from open until another chapter opens or the
+  reader closes) and for the chapter it preloaded (until that is opened or
+  abandoned); `TachiyomiPageLoader` for the duration of a load; the preloader
+  for the duration of a preload. All in `try/finally`. A leased folder is
+  never removed. When the last lease on a folder closes, the folder becomes
+  evictable and is stamped as just used. Leases are in memory only, so
+  nothing survives the process.
+- *Pruning.* On one low-priority background thread, 10 s after startup and
+  whenever a folder's last lease is released, a load finishes or a preload
+  ends. Requests are coalesced (a burst is one scan) and scans are at least
+  30 s apart. The first scan is deferred because, even off the main thread,
+  a scan that ran at once widened the cold-start tail on the emulator. Policy (`planReaderPageCachePrune`, pure and deterministic):
+  an unleased folder unused for more than **7 days** is removed; if the
+  remainder exceeds **512 MiB**, least-recently-used unleased folders are
+  removed (ties by name) until it fits. Leased bytes count towards the
+  total but leased folders are never chosen, so the cache exceeds the budget
+  only by what is open right now. There is no "recently used" exemption:
+  recency only decides the order, so it cannot defeat the budget.
+- *Accounting.* Every file below a folder counts, nested folders included;
+  "last used" is the newest mtime of the folder and its files. Files or
+  folders that vanish mid-scan simply stop counting.
+- *Deletion.* The lease re-check and a rename of the folder to a
+  `.trash-*` tombstone are one critical section with lease acquisition; the
+  recursive delete runs outside it. A lease taken just before keeps the
+  folder; one taken just after finds no folder and the loader recreates it.
+  A failed rename or delete is logged and retried by the next prune, which
+  first removes leftover tombstones (e.g. from a killed process).
+- *Manual clear.* "Clear page cache" removes every unleased folder through
+  the same path, instead of deleting `cacheDir/pages` from under an open
+  chapter or a running transfer.
+- Nothing on the main thread touches the filesystem: taking or releasing a
+  lease is a map update; stamping and scanning happen on the prune thread.
 
-"Used" is the folder's mtime, which the loader refreshes (`markUsed`) every
-time it opens the folder, because reading a file does not change any mtime.
-Deletion re-checks the in-use set under a lock, so a chapter the reader opens
-while the prune runs is never removed. Whole folders are removed, never single
-pages. The policy is the pure function `planReaderPageCachePrune`.
+**Next-chapter preload.** The reader asks for a preload when the current
+chapter has finished streaming, the reader is within its last **5** pages
+(`shouldPreloadNextChapter`), a next chapter exists, *and* every page slot of
+the current chapter holds a usable image (`isChapterReadyForPreload`, run on
+IO, re-run when the slots change after a retry). The session ignores the
+request if it has moved on (another chapter on screen, a load in progress)
+and preloads at most once per opened chapter; opening a chapter, retrying a
+page or closing the reader cancels it, and a preload interrupted before it
+finished may run again. For Tachiyomi sources the preload fetches the page
+list and downloads the first **3** images into the page cache. The page list
+is memoized (process-wide, **15 minutes**, 4 entries, single use) only if it
+is usable (`isMemoizablePageList`: non-empty, within the 2 000-page cap, no
+null entries, every page names an image or a page to resolve one from), every
+leading page arrived, and the preload was not cancelled. A reader load that
+fetched its own list, or finished, drops any memo entry for its chapter.
+Offline (complete) chapters and non-Tachiyomi sources are not preloaded.
 
-**Next-chapter preload.** When the current chapter has finished streaming and
-the reader is within its last **5** pages (`shouldPreloadNextChapter`), the
-session asks the source to `preloadChapter(next)`. For Tachiyomi sources that
-fetches the page list, keeps it in a process-wide memo for **15 minutes**, and
-downloads the first **3** images into the ordinary page cache. Opening that
-chapter takes the memoized page list (once) and finds the images already
-cached. The preload runs at most once per opened chapter, is cancelled by
-opening another chapter or closing the reader, and failures are logged, not
-shown: the real load reports any error where the reader is looking. Offline
-(complete) chapters and non-Tachiyomi sources are not preloaded.
+**Stale image URLs.** A page that fails with **HTTP 403 or 410** gets one
+refresh, then one retry that does not spend a transient attempt:
 
-**Concurrent writers.** Page transfers now write to a unique temporary file
-(`File.createTempFile("NNNN.", ".part")`) and publish with an atomic rename,
-so a preload and a reader fetching the same page cannot interleave into one
-`.part` file. Names ending in `.part` were already ignored by offline
-inspection and repair.
+- if this app resolved the page's image URL with `getImageUrl` (the source
+  lists reader pages), it is resolved again through the same API;
+- otherwise the page list is fetched again, at most once per load, and the
+  fresh page replaces the stale one only if `pageListsAlign` proves the lists
+  are the same pages in the same order (distinct page URLs, else distinct
+  image file names; never just the index). Otherwise the page fails with its
+  original error, as before.
 
-**AVIF decoding is bounded** to two concurrent decodes. `AvifPageDecoder`
-holds the whole compressed file and the full native output at once, and was
-the only decoder in the image pipeline without a concurrency limit (Coil
-limits its own BitmapFactory decoder to four).
+Images are still fetched by the extension's own `getImage`, so its
+`imageRequest` override, headers, cookies and interceptors (Cloudflare
+included) apply unchanged. 401 (authentication), 404 and 400 are not
+refreshed; 400 is still never retried. 408/425/429/5xx keep their three
+attempts with backoff. The worst case per page is one extra request.
+
+**Concurrent writers.** A transfer writes to a unique temporary file
+(`NNNN.<random>.part`) in the destination folder, validates it and publishes
+it with an atomic rename; the response body is closed on every path,
+including failure to create the temporary file, and the temporary file is
+always removed. Copying checks for cancellation between chunks. Transfers of
+the same destination file are serialized process-wide, so a reader and a
+preload asking for one page download it once and the second finds the
+first's file. A failed rename is accepted only if a valid file is already
+there; an existing valid page is never deleted by an invalid response.
+Temporary page files untouched for 15 minutes (a killed process) are removed
+when a load next opens the folder. `.part` names were already ignored by
+offline inspection and repair.
+
+**AVIF decoding is bounded** to two concurrent decodes process-wide
+(`AvifDecodeGate`). Waiting suspends and is cancellable; the permit is
+returned however the decode ends; decoding runs on the IO dispatcher. Coil
+closes the decoder's source itself. RGB_565 is a separate decision.
+
+**Download strategy unchanged.** Two pages per batch, the inter-batch gap,
+connection recycling, visible-page priority and the retry policy are as
+before, apart from the bounded stale-URL refresh above.
 
 ## Alternatives considered
 
@@ -72,8 +128,18 @@ limits its own BitmapFactory decoder to four).
   chapters across days, and the size budget already prevents unbounded growth.
 - **Clear the whole cache on launch.** Simple, but throws away a chapter the
   user is about to resume.
-- **Prune continuously (after every chapter).** More I/O on the reading path
-  for no practical gain over a per-process prune bounded by the budget.
+- **Prune once per process at startup (the first version of this change).**
+  Folders opened during the process were protected until it died, so a long
+  session made the budget ineffective. Pruning now follows lease releases,
+  coalesced and rate-limited, so the extra I/O is one scan per burst.
+- **A permanent "opened in this process" set, or a one-hour recency
+  guard.** Both let recently read chapters defeat the budget; leases protect
+  exactly what is in use, and recency only orders eviction.
+- **Retry every 403 as transient.** A 403 is as often hotlink protection or a
+  Cloudflare block as an expired signature; retrying it three times with
+  backoff wastes requests and time. One bounded refresh covers expiry.
+- **Reuse a refreshed page list by index.** A source that reorders or
+  re-paginates would show the wrong image under the right page number.
 - **Preload the whole next chapter.** Doubles the source traffic for readers
   who stop at the end of a chapter; three pages hide the visible latency.
 - **Preload as soon as a chapter opens.** Costs a page-list request even when
@@ -86,15 +152,18 @@ limits its own BitmapFactory decoder to four).
 
 ## Consequences
 
-- The page cache stays within roughly 512 MiB plus whatever was used in the
-  last hour; folders older than a week disappear.
+- The page cache stays within 512 MiB plus whatever is open right now, during
+  long sessions as well as across restarts; folders older than a week
+  disappear. A background prune of 200 chapter folders (6 000 files) took
+  0.6–2.4 s on the emulator, off the main thread (docs/PERFORMANCE.md).
 - Online chapter turns start with the page list and first pages ready, when
-  the preload finished in time.
+  the preload finished in time and the current chapter was complete.
 - Each chapter read to its end costs one extra page-list request and up to
   three image requests for the next chapter, even if it is never opened.
-- A memoized page list can be up to 15 minutes old; a source with
-  shorter-lived signed URLs falls back to the normal per-page retry, which
-  re-resolves URLs as before.
+- A page with an expired signed URL costs one extra request (two-step
+  sources) or one page-list request per load (direct sources) instead of
+  failing; a source whose pages cannot be told apart still fails such a page
+  and needs a manual retry, which fetches a fresh list.
 
 ## Risks
 
@@ -104,11 +173,17 @@ limits its own BitmapFactory decoder to four).
 - A source whose `getPageList` has side effects (marking a chapter read on
   the site) would see that call earlier than before.
 - The 512 MiB and 7-day values are fixed, not user settings.
+- A source that answers an expired URL with something other than 403/410
+  (some answer 400) is not refreshed; the reader's manual retry, which
+  fetches a fresh page list, is the recovery.
+- The stale-URL refresh, preload hit rate and AVIF memory have been tested
+  against fakes and an emulator only, not against real extension sources.
 
 ## References
 
 - `app/src/main/java/com/mangareader/app/ReaderPageCache.kt`
 - `app/src/main/java/com/mangareader/app/ReaderChapterPreload.kt`
+- `app/src/main/java/com/mangareader/app/ReaderPageFetch.kt`
 - `TachiyomiPageLoader.preloadLeadingPages`, `ReaderSessionState.preloadNext`
-- `AvifPageDecoder`
+- `AvifPageDecoder`, `AvifDecodeGate`
 - Mihon `app/src/main/java/mihon/data/cache/ChapterCache.kt` (reference only)

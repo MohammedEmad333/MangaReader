@@ -49,6 +49,41 @@ debug APKs built from `main` at `528ae3b` and from the ADR 0015 branch.
 Debug APKs are debuggable and have no baseline profile, so absolute times are
 far above a release build on a phone; only the comparison is meaningful.
 
+### Results after the cache-lifecycle remediation (2026-12-16)
+
+Same procedure, with one change: the *seeded* variant re-extracts the seed
+before **every** measured launch (outside the timed window), so every launch
+has the full prune workload. Builds: `0ac3738` (this branch's first version
+merged with `main`) and the remediation with leases and the deferred first
+prune. Rounds alternated between builds (seeded: 2 × 15 per build) to
+control for emulator drift. `TotalTime` in ms:
+
+| Build | Cache | Runs | Median | Mean | p90 | Min | Max | SD |
+|---|---|---|---|---|---|---|---|---|
+| `0ac3738` | empty | 15 | 2072 | 2097 | 2245 | 1979 | 2290 | 87 |
+| remediation | empty | 15 | 2246 | 2241 | 2428 | 1732 | 2536 | 190 |
+| `0ac3738` | seeded | 30 | 2356 | 2398 | 2643 | 1984 | 2760 | 179 |
+| remediation | seeded | 30 | 2178 | 2176 | 2265 | 1958 | 2669 | 142 |
+
+No measurable change: the two conditions moved by about the same amount in
+opposite directions, within this emulator's run-to-run swing (≈ ±180 ms
+between identical rounds). Absolute times are higher than on 2026-12-14
+because the emulator image and host load differ; compare within a table only.
+
+An intermediate version that started the first prune immediately (as the
+first version did) measured a consistently wider tail on seeded starts in two
+rounds run in opposite orders (p90 3471 and 3071 ms, max 3707 and 4749 ms,
+SD 577 and 641, against SD 176 and 246 for `91d1fba`): the scan does more
+file operations than before (recursive accounting, a tombstone rename per
+folder) and competed with startup for storage. The first prune is therefore
+deferred by 10 s; it never ran inside the measured window above.
+
+**Prune duration** (from the prune's own log line, seeded cache of 200
+folders / 6 000 files / 24.6 MB, all expired, on the prune thread): 15 runs
+with the immediate prune, median 1422 ms (603–2060 ms); with the deferred
+prune, one verification run: 1018 ms, fired 10.0 s after the activity was
+displayed, 200 of 200 folders removed, nothing failed.
+
 ## Comparison with Mihon
 
 Mihon (Apache-2.0) was read as a reference at `2cf5477` (2026-12-12). No code
@@ -71,15 +106,29 @@ structures.
 
 ## Reader page cache
 
-Bounds are fixed in `ReaderPageCache`: 7 days, 512 MiB, one-hour guard. The
-current size is shown under Settings → Downloads → page cache, which also
-clears it.
+Bounds are fixed in `ReaderPageCache`: 7 days, 512 MiB of unleased folders,
+first prune 10 s after startup, later prunes on lease release no closer than
+30 s apart. Folders leased by the open chapter, the preloaded chapter, a
+running load or a running preload are never removed. The current size is
+shown under Settings → Downloads → page cache, which also clears every
+unleased folder.
+
+Each prune logs one line when it removes something:
+
+```bash
+adb logcat -s ReaderPageCache:I
+# ReaderPageCachePruneResult(scanned=…, bytesBefore=…, bytesAfter=…, removed=…, failed=…, keptLeased=…, durationMs=…)
+```
 
 ## Not yet measured
 
 Needs a phone with extensions installed and network access to real sources:
 
-- chapter-turn latency with and without preload;
-- page-list memo hit rate (how often the preload finished in time);
-- memory peak while flipping quickly through AVIF galleries;
+- reader opening latency, page and chapter-turn latency with and without
+  preload;
+- page-list memo hit rate (how often the preload finished in time) and how
+  often the stale-URL refresh fires on real sources;
+- memory peak and CPU while flipping quickly through AVIF galleries (the
+  two-decode bound is verified by unit tests only);
+- memory over a long reading session;
 - the effect of the cache bound on cover-cache survival under storage pressure.

@@ -17,7 +17,7 @@ Compatibility surface used by Tachiyomi/Mihon-style manga extension APKs and Ani
 - **Reader** — manga page loading, zoom/swipe behavior, resume position, read state, reader preferences, and next-chapter preloading ([ADR 0015](adr/0015-bounded-reader-page-cache-and-chapter-preload.md)).
 - **Anime playback** — Aniyomi episode/video resolution, stream selection, Media3 playback, subtitles, playback progress/completion, watch history, audio focus, retry handling, and picture-in-picture.
 - **Downloads** — queueing, foreground service execution, readable storage paths, local covers, and reconciliation.
-- **Persistence** — SharedPreferences-backed stores, JSON indexes, filesystem caches, and backup/restore. Online chapter pages live in the bounded reader page cache (`ReaderPageCache`), pruned once per process.
+- **Persistence** — SharedPreferences-backed stores, JSON indexes, filesystem caches, and backup/restore. Online chapter pages live in the bounded reader page cache (`ReaderPageCache`): folders in use are protected by leases, and the rest are pruned in the background (10 s after startup and as leases are released) to 7 days and 512 MiB.
 - **Background work** — foreground services for long-running network work and WorkManager for scheduled backups.
 
 ## Compatibility constraints
