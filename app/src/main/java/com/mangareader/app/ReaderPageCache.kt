@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
  * removes whole chapter folders, never single pages, so a chapter is either
  * still fully cached or simply streamed again on its next open.
  *
- * See docs/adr/0014-bounded-reader-page-cache-and-chapter-preload.md.
+ * See docs/adr/0015-bounded-reader-page-cache-and-chapter-preload.md.
  */
 internal object ReaderPageCache {
 

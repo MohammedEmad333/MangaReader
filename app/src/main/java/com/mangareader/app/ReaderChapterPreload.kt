@@ -10,7 +10,7 @@ package com.mangareader.app
  * the first [PRELOAD_PAGE_COUNT] images land in the ordinary page cache, where
  * [TachiyomiPageLoader] already treats a valid file as a hit.
  *
- * See docs/adr/0014-bounded-reader-page-cache-and-chapter-preload.md.
+ * See docs/adr/0015-bounded-reader-page-cache-and-chapter-preload.md.
  */
 internal const val PRELOAD_PAGE_COUNT = 3
 

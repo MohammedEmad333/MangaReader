@@ -2,7 +2,7 @@
 
 What has been measured, how to measure it again, and the comparison with
 [Mihon](https://github.com/mihonapp/mihon) that drove the reader-cache and
-preload work in [ADR 0014](adr/0014-bounded-reader-page-cache-and-chapter-preload.md).
+preload work in [ADR 0015](adr/0015-bounded-reader-page-cache-and-chapter-preload.md).
 
 Numbers here come from the procedures below. A number without a procedure,
 or a claim without a number, does not belong in this file.
@@ -30,14 +30,14 @@ adb shell am start -W -n com.mangareader.app/.MainActivity | grep TotalTime
 | Build | Cache | Median | Mean | p90 | Min | Max | SD |
 |---|---|---|---|---|---|---|---|
 | `main` | empty | 2284 | 2277 | 2389 | 2062 | 2514 | 118 |
-| ADR 0014 | empty | 2239 | 2211 | 2270 | 1865 | 2302 | 103 |
+| ADR 0015 | empty | 2239 | 2211 | 2270 | 1865 | 2302 | 103 |
 | `main` | seeded | 2111 | 2140 | 2220 | 2043 | 2369 | 90 |
-| ADR 0014 | seeded | 2102 | 2114 | 2163 | 2057 | 2195 | 43 |
+| ADR 0015 | seeded | 2102 | 2114 | 2163 | 2057 | 2195 | 43 |
 
 No measurable startup cost from the background prune: every difference is
 within one standard deviation. The seeded rounds are faster for both builds
 because they ran later on a warmer emulator, not because of the seed. After the
-ADR 0014 seeded round, `cache/pages` held no folders: the startup prune had
+ADR 0015 seeded round, `cache/pages` held no folders: the startup prune had
 removed all 200 expired seed folders in the real app.
 
 Seeding is a tarball built on the host with 2020 mtimes, pushed to
@@ -45,7 +45,7 @@ Seeding is a tarball built on the host with 2020 mtimes, pushed to
 creating 6 000 files one shell command at a time took minutes per run.
 
 Environment: API 31 x86_64 emulator (`default` image, SwiftShader GPU, KVM),
-debug APKs built from `main` at `528ae3b` and from the ADR 0014 branch.
+debug APKs built from `main` at `528ae3b` and from the ADR 0015 branch.
 Debug APKs are debuggable and have no baseline profile, so absolute times are
 far above a release build on a phone; only the comparison is meaningful.
 
@@ -57,8 +57,8 @@ structures.
 
 | Area | Mihon | Yomu | Verdict |
 |---|---|---|---|
-| Streamed page cache | TTL disk cache (1 day), optional clear on launch | Unbounded `cacheDir/pages` until this change | **Implemented** — size + age bound, ADR 0014 |
-| Next-chapter preload | Page list of the next chapter once the current one loaded | None until this change | **Implemented** — page list + 3 pages near the end, ADR 0014 |
+| Streamed page cache | TTL disk cache (1 day), optional clear on launch | Unbounded `cacheDir/pages` until this change | **Implemented** — size + age bound, ADR 0015 |
+| Next-chapter preload | Page list of the next chapter once the current one loaded | None until this change | **Implemented** — page list + 3 pages near the end, ADR 0015 |
 | Decoder concurrency | Coil 3 decoders limited to 3 | Coil 2 BitmapFactory limited to 4; AVIF decoder unbounded | **Implemented** for AVIF (2) |
 | Coil fetcher concurrency | Limited to 8 (Coil 3 starts a thread per load otherwise) | Coil 2 awaits OkHttp asynchronously off the main thread, so OkHttp's dispatcher already bounds it | Not applicable |
 | RGB_565 on low-RAM devices | `allowRgb565(isLowRamDevice)` | ARGB_8888 everywhere | Recommended next; visual change needs device review |
