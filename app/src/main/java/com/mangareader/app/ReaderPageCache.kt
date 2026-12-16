@@ -51,6 +51,14 @@ internal object ReaderPageCache {
     /** Scans are at least this far apart; requests in between are coalesced into one. */
     const val MIN_PRUNE_INTERVAL_MS = 30_000L
 
+    /**
+     * The first scan waits this long after startup. Even on a background
+     * thread a scan competes for storage with the app's own cold start
+     * (measured: a wider startup tail on the emulator when it ran at once);
+     * nothing needs it sooner, because leases protect whatever opens first.
+     */
+    const val FIRST_PRUNE_DELAY_MS = 10_000L
+
     /** Process-wide: survives screens, so the lease table is the single source of truth. */
     val leases = ReaderPageCacheLeases()
 
@@ -87,6 +95,7 @@ internal object ReaderPageCache {
             leases.onFreed = { requestPrune() }
             runner = CoalescingPruneRunner(
                 minIntervalMs = MIN_PRUNE_INTERVAL_MS,
+                firstRunDelayMs = FIRST_PRUNE_DELAY_MS,
                 schedule = { delayMs, task -> executor.schedule(task, delayMs, TimeUnit.MILLISECONDS) },
                 task = {
                     try {
@@ -210,14 +219,16 @@ internal class ReaderPageCacheLease internal constructor(
 /**
  * Serializes and coalesces prune requests. Any number of [request] calls while
  * one run is already scheduled are that run; a run starts no sooner than
- * [minIntervalMs] after the previous one began. [schedule] must run tasks one
- * at a time (a single-thread executor), which also serializes the scans.
+ * [minIntervalMs] after the previous one began, and the very first no sooner
+ * than [firstRunDelayMs] after the first request. [schedule] must run tasks
+ * one at a time (a single-thread executor), which also serializes the scans.
  */
 internal class CoalescingPruneRunner(
     private val minIntervalMs: Long,
     private val schedule: (delayMs: Long, task: Runnable) -> Unit,
     private val task: () -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val firstRunDelayMs: Long = 0L,
 ) {
     private val scheduled = AtomicBoolean(false)
 
@@ -226,7 +237,7 @@ internal class CoalescingPruneRunner(
 
     fun request() {
         if (!scheduled.compareAndSet(false, true)) return
-        val delay = lastStartedAt?.let { (it + minIntervalMs - clock()).coerceAtLeast(0L) } ?: 0L
+        val delay = lastStartedAt?.let { (it + minIntervalMs - clock()).coerceAtLeast(0L) } ?: firstRunDelayMs
         try {
             schedule(delay, Runnable {
                 // Cleared first: a request arriving during this run schedules the next.

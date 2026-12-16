@@ -155,6 +155,19 @@ class ReaderPageCacheLifecycleTest {
         assertEquals(0L, scheduler.delays.last())
     }
 
+    @Test fun theFirstScanCanBeDeferredPastStartup() {
+        val scheduler = FakeScheduler()
+        val runner = CoalescingPruneRunner(30_000, firstRunDelayMs = 10_000, schedule = scheduler::schedule, task = {}, clock = { now })
+        runner.request()
+        runner.request()
+        assertEquals(listOf(10_000L), scheduler.delays)
+        scheduler.runAll()
+        now += 60_000
+        runner.request()
+        assertEquals("later scans follow the interval only", 0L, scheduler.delays.last())
+        assertEquals(10_000L, ReaderPageCache.FIRST_PRUNE_DELAY_MS)
+    }
+
     @Test fun aRequestDuringAScanSchedulesTheNextOne() {
         val scheduler = FakeScheduler()
         lateinit var runner: CoalescingPruneRunner
