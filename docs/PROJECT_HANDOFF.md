@@ -221,3 +221,47 @@ Before continuing in a new conversation:
 ## 10. Ready-to-copy continuation prompt
 
 > Continue the MohammedEmad333/MangaReader (Yomu) project from `docs/PROJECT_HANDOFF.md`. First verify the current `main` SHA, open PRs and latest GitHub Actions; do not assume the recorded snapshot is still current. PR #542's Tachiyomi marker URL identity change is merged. The last device report (Dry Run 5, before PR #542) had 178 exact proposals and 128 unresolved folders across 306 folders. The signed Yomu 0.340 Preview artifact is run #49955682454, artifact #17072367674, but verify it has not expired. The immediate task is to install the signed Preview and obtain Dry Run 6, then compare the new proposals and unresolved reasons. Keep all download recovery read-only; do not write markers, repair indexes, move/delete pages or re-download anything without a separately reviewed plan and my explicit approval. PR #546 is open to mark ADR 0015 Accepted; inspect its current status before deciding what to do. Use only the connected GitHub account MohammedEmad333 and work through focused branches and PRs.
+
+
+---
+
+## Verified continuation update — 2026-12-17
+
+**Latest verified main:** `fbf6f3f1ff9f8f74ebdf01b3ae457cef10ad0a2b`  
+**Latest merged feature:** PR #543 (reader cache/preload performance).  
+**Current app version:** 0.340.
+
+### CI and signed Preview
+- Main push build #49930884303 passed.
+- Manual Build APK run #49955682454 passed Validation, Unit Tests, APK Packaging, required build gate and Signing. Publishing was skipped.
+- Signed artifact: `signed-apks`, ID `17072367674`, 70,826,859 bytes, expiry 2026-12-24 02:09:59 UTC.
+- Artifact digest: `71015b64264764d472719bbd1461aaeac2b5825415943c2433b3a060cf0c9ee5`.
+- Preview signer SHA-256: `55c2530072c03e5738d31cb005f60156a9b8170f3457c551abd88c8e0d391701`.
+- `app-preview.apk` was verified not debuggable.
+- Artifact link: https://github.com/MohammedEmad333/MangaReader/actions/runs/49955682454/artifacts/17072367674
+- Latest published release remained `Yomu v0.339`; 0.340 is a signed Preview, not a published release.
+
+### Open PR #546
+- https://github.com/MohammedEmad333/MangaReader/pull/546
+- Documentation-only: marks ADR 0015 and its index entry Accepted after PR #543 merged the implementation.
+- Head: `808a978b9dd99309cd1c8be8812ed374efef49a1`.
+- CI #49955354479 passed.
+- Still open/unmerged at last verification. Re-check before action.
+
+### Download recovery state
+- PRs #539–#542 are merged; PR #542 introduced strict Tachiyomi marker source/URL identity evidence.
+- Latest device report received before PR #542 was Dry Run 5: 306 complete unlinked folders, 178 exact-marker proposals (58.2%), 128 needing review, 8,716 files, about 2.85 GB.
+- Dry Run 5 unresolved distribution: ManhwaBuddy 98, HentaiSco 28, SpyFakku 1, HentaiEnvy 1 (eight possible source IDs).
+- The 178 are proposals, not recovered folders. No actual recovery was performed.
+- **Dry Run 6 has not yet been received.** Install the signed 0.340 Preview over the existing app without clearing data, then run Downloads → Storage audit → Generate recovery dry-run TXT.
+- Preserve READ ONLY: no index writes, marker writes, moves, deletes or redownloads without a separately reviewed plan and explicit approval.
+
+### Immediate next steps
+1. Re-check current main SHA, PRs and workflows.
+2. Review/merge PR #546 only after confirming the ADR 0015 status change is accurate and CI/review policy is satisfied.
+3. Verify the signed artifact has not expired; otherwise create a new manual Build APK on main with release/publish unchecked.
+4. Obtain Dry Run 6 and compare folder-by-folder proposals and unresolved reasons with Dry Run 5.
+5. Keep recovery read-only until every proposed identity and page-integrity condition is independently reviewed.
+
+### Ready-to-copy continuation prompt
+> Continue Yomu/MangaReader from `docs/PROJECT_HANDOFF.md`. First re-check the current main SHA, open PRs and GitHub Actions; the handoff is a snapshot. PR #542's Tachiyomi marker URL evidence is merged. The latest received device report (Dry Run 5, before PR #542) had 178 exact proposals and 128 review folders out of 306. Signed Yomu 0.340 Preview is run #49955682454, artifact #17072367674; verify expiry before using it. Get a fresh Dry Run 6 after installing Preview, compare it with Dry Run 5, and keep recovery READ ONLY. PR #546 is an open documentation-only change to accept ADR 0015; inspect it before deciding. Use only connected GitHub account MohammedEmad333 and focused PRs. Do not modify download files, markers or indexes without a separate reviewed plan and my explicit approval.
