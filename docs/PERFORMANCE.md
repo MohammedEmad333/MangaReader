@@ -84,6 +84,48 @@ with the immediate prune, median 1422 ms (603–2060 ms); with the deferred
 prune, one verification run: 1018 ms, fired 10.0 s after the activity was
 displayed, 200 of 200 folders removed, nothing failed.
 
+## Library first render
+
+### Device diagnostic (2026-12-17)
+
+A cold-start report from a device with 8,378 entries in
+`manga_reader.xml` (4.6 MiB) measured:
+
+| Operation | Duration | Start offset |
+|---|---:|---:|
+| Theme preferences load | 689 ms | +514 ms |
+| Library JSON parse | 243 ms | +2233 ms |
+| Downloaded series IDs | 14,804 ms | +2636 ms |
+| Series index parse | 102 ms | +17,441 ms |
+
+The largest string values were `library_json` (1.4 MiB),
+`series_index_json` (601.5 KiB), `category_assign_json` (397.3 KiB),
+`source_names` (127.9 KiB), and `source_nsfw` (102.2 KiB).
+The preferences file contained 8,338 non-string values as well as 40 strings.
+The reported `Prefs first read` duration was 0 ms because the first measured
+call happened after the theme load had already initialized the same
+SharedPreferences file; it is not evidence that the XML load was free.
+
+The 14.8 s operation was the cold `DownloadIndex.seriesIds()` validation:
+each indexed chapter is resolved and its completion marker and page files
+are inspected, including reading image prefixes through
+`isUsableReaderPage`. The original library derived-state producer awaited
+that scan before publishing any groups, although the ordinary unfiltered grid
+only needs those IDs for optional download badges.
+
+The library now computes downloaded IDs in an independent background state.
+When the Downloaded filter is off, the grid can render without waiting for
+deep page validation; download badges are filled or corrected when the
+verified result arrives. When the user explicitly enables the Downloaded
+filter, arrangement still waits for verified IDs. Offline integrity checks
+and the download index's self-healing behavior are unchanged.
+
+This removes the scan from the first-render critical path; it does not claim
+to make the 14.8 s validation itself faster. Re-run Startup timings and
+measure first visible grid latency on the same device before claiming a
+before/after improvement. The 689 ms SharedPreferences initialization remains
+a separate startup cost and should be investigated independently.
+
 ## Comparison with Mihon
 
 Mihon (Apache-2.0) was read as a reference at `2cf5477` (2026-12-12). No code

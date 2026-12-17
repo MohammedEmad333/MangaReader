@@ -12,7 +12,7 @@ Compatibility surface used by Tachiyomi/Mihon-style manga extension APKs and Ani
 
 ## Main functional areas
 
-- **Library** — saved series, categories, counts, filtering, refresh, and migration.
+- **Library** — saved series, categories, counts, filtering, refresh, and migration. The unfiltered grid does not wait for deep downloaded-page integrity checks; optional download badges hydrate in the background, while the Downloaded filter waits for verified IDs.
 - **Sources** — extension discovery/loading, source preferences, browse/search/filter flows, and network diagnostics.
 - **Reader** — manga page loading, zoom/swipe behavior, resume position, read state, reader preferences, and next-chapter preloading ([ADR 0015](adr/0015-bounded-reader-page-cache-and-chapter-preload.md)).
 - **Anime playback** — Aniyomi episode/video resolution, stream selection, Media3 playback, subtitles, playback progress/completion, watch history, audio focus, retry handling, and picture-in-picture.
