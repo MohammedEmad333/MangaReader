@@ -163,7 +163,6 @@ internal fun LibraryTab(
     val badgeUnread = remember(tick) { LibraryPrefs.badgeUnread(context) }
     val showTabs = remember(tick) { LibraryPrefs.showTabs(context) }
     val showCount = remember(tick) { LibraryPrefs.showCount(context) }
-    val fDownloaded = remember(tick) { LibraryPrefs.filterDownloaded(context) }
     val fLocal = remember(tick) { LibraryPrefs.filterLocal(context) }
     val fRead = remember(tick) { LibraryPrefs.filterRead(context) }
     val fUnread = remember(tick) { LibraryPrefs.filterUnread(context) }
@@ -187,9 +186,7 @@ internal fun LibraryTab(
         sort = sort,
         ascending = ascending,
         randomSeed = randomSeed,
-        badgeDl = badgeDl,
         badgeUnread = badgeUnread,
-        fDownloaded = fDownloaded,
         fLocal = fLocal,
         fRead = fRead,
         fUnread = fUnread,
@@ -216,7 +213,7 @@ internal fun LibraryTab(
     }
 
     val readIds = derived.readIds
-    val downloadedIds = derived.downloadedIds
+    val downloadedIds = rememberLibraryBadges(context, badgeDl)
     val counts = derived.counts
     val groups = derived.groups
     val ordering = derived.ordering
@@ -336,7 +333,7 @@ internal fun LibraryTab(
             display = display,
             perRow = perRow,
             readIds = readIds,
-            downloadedIds = if (badgeDl) downloadedIds else emptySet(),
+            downloadedIds = downloadedIds,
             badgeLocal = badgeLocal,
             unreadCounts = unreadCounts,
             selected = selected,

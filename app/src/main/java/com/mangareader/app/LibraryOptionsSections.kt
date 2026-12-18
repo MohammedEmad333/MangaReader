@@ -24,14 +24,12 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun LibraryFilterOptions(
-    downloaded: FilterState,
     local: FilterState,
     read: FilterState,
     unread: FilterState,
     started: FilterState,
     completed: FilterState,
     nsfw: FilterState,
-    onDownloadedChange: (FilterState) -> Unit,
     onLocalChange: (FilterState) -> Unit,
     onReadChange: (FilterState) -> Unit,
     onUnreadChange: (FilterState) -> Unit,
@@ -39,7 +37,6 @@ internal fun LibraryFilterOptions(
     onCompletedChange: (FilterState) -> Unit,
     onNsfwChange: (FilterState) -> Unit,
 ) {
-    TriFilterRow("Downloaded", downloaded, onDownloadedChange)
     TriFilterRow("Local source", local, onLocalChange)
     TriFilterRow("Read", read, onReadChange)
     TriFilterRow("Unread", unread, onUnreadChange)

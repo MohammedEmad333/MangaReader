@@ -198,10 +198,6 @@ object LibraryPrefs {
 
     // ---- filter ----
 
-    fun filterDownloaded(c: Context) = FilterState.from(p(c).getInt("lib_f_dl", 0))
-    fun setFilterDownloaded(c: Context, v: FilterState) =
-        p(c).edit().putInt("lib_f_dl", v.stored).apply()
-
     fun filterLocal(c: Context) = FilterState.from(p(c).getInt("lib_f_local", 0))
     fun setFilterLocal(c: Context, v: FilterState) =
         p(c).edit().putInt("lib_f_local", v.stored).apply()
@@ -247,8 +243,7 @@ object LibraryPrefs {
 
     /** True when anything is filtering, so the bar can show it. */
     fun anyFilterActive(c: Context) =
-        filterDownloaded(c) != FilterState.OFF ||
-            filterLocal(c) != FilterState.OFF ||
+        filterLocal(c) != FilterState.OFF ||
             filterRead(c) != FilterState.OFF ||
             filterUnread(c) != FilterState.OFF ||
             filterStarted(c) != FilterState.OFF ||

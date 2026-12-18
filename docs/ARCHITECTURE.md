@@ -71,3 +71,13 @@ Prefer JVM tests for deterministic pure logic and data transformations. Instrume
 ## CI
 
 Pull requests and pushes to `main` run JVM tests and build the debug and preview APKs. Only pushes to `main` sign with the release key and publish the rolling `latest` prerelease; see [ADR 0003](adr/0003-github-actions-security.md).
+
+## Library rendering and offline badges
+
+LibraryDerivedState builds groups without download data. Once groups exist,
+LibraryScreens observes a separate optional badge producer. A revision or
+return from Settings refreshes its storage identity. A shared mutex serializes
+ID scans on IO, separate from full Downloads reconciliation. A short publication
+lock orders cache writes against invalidation and gives full reconciliation
+priority. The reader independently checks page integrity. See
+[ADR 0016](adr/0016-library-first-render-independent-of-download-verification.md).

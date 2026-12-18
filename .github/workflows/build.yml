@@ -167,6 +167,15 @@ jobs:
           bash scripts/verify_apk.sh app/build/outputs/apk/preview/app-preview.apk --not-debuggable
           ls -l app/build/outputs/apk/*/*.apk
 
+      - name: Upload PR preview APK
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: yomu-preview
+          path: app/build/outputs/apk/preview/app-preview.apk
+          if-no-files-found: error
+          retention-days: 7
+
       # R8's own account (missing_rules.txt, seeds.txt, usage.txt). always():
       # the failed run is the one that most needs it.
       - name: Upload R8 mapping

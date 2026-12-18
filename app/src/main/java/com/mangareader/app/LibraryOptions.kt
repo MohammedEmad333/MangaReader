@@ -42,7 +42,6 @@ internal fun LibraryOptionsSheet(
     var badgeUnread by remember { mutableStateOf(LibraryPrefs.badgeUnread(context)) }
     var showTabs by remember { mutableStateOf(LibraryPrefs.showTabs(context)) }
     var showCount by remember { mutableStateOf(LibraryPrefs.showCount(context)) }
-    var fDownloaded by remember { mutableStateOf(LibraryPrefs.filterDownloaded(context)) }
     var fLocal by remember { mutableStateOf(LibraryPrefs.filterLocal(context)) }
     var fRead by remember { mutableStateOf(LibraryPrefs.filterRead(context)) }
     var fUnread by remember { mutableStateOf(LibraryPrefs.filterUnread(context)) }
@@ -78,18 +77,12 @@ internal fun LibraryOptionsSheet(
         ) {
             when (tab) {
                 0 -> LibraryFilterOptions(
-                    downloaded = fDownloaded,
                     local = fLocal,
                     read = fRead,
                     unread = fUnread,
                     started = fStarted,
                     completed = fCompleted,
                     nsfw = fNsfw,
-                    onDownloadedChange = {
-                        fDownloaded = it
-                        LibraryPrefs.setFilterDownloaded(context, it)
-                        onChanged()
-                    },
                     onLocalChange = {
                         fLocal = it
                         LibraryPrefs.setFilterLocal(context, it)

@@ -128,7 +128,15 @@ internal fun rememberEntryMarks(tick: Int): EntryMarks {
             EntryMarks(
                 readIds = if (readCat == null) emptySet()
                 else Categories.seriesIn(context, readCat.id),
-                downloadedIds = if (badgeDl) DownloadIndex.seriesIds(context) else emptySet(),
+                downloadedIds = if (badgeDl) {
+                    try {
+                        DownloadIndex.verifiedIds(context, DownloadIndex.badgeKey(context))
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptySet()
+                    }
+                } else emptySet(),
                 unread = if (badgeUnread) {
                     SeriesIndex.all(context)
                         .mapValues { (_, c) -> c.unread }
