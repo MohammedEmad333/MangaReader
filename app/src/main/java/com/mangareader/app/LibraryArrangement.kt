@@ -15,14 +15,12 @@ internal data class LibraryArrangeSpec(
     val sort: LibrarySort,
     val ascending: Boolean,
     val randomSeed: Int,
-    val filterDownloaded: FilterState,
     val filterLocal: FilterState,
     val filterRead: FilterState,
     val filterUnread: FilterState,
     val filterStarted: FilterState,
     val filterCompleted: FilterState,
     val filterNsfw: FilterState,
-    val downloadedIds: Set<String>,
     val readIds: Set<String>,
     val counts: Map<String, SeriesCounts>,
     val nsfwSources: Map<String, Boolean>,
@@ -46,8 +44,7 @@ internal fun arrangeLibraryEntries(
     // library into thousands of short-lived objects and avoidable GC work.
     val filtered = list.filter { entry ->
         val counts = spec.counts[entry.seriesId]
-        spec.filterDownloaded.accepts(entry.seriesId in spec.downloadedIds) &&
-            spec.filterLocal.accepts(entry.sourceId.isLocalSourceId()) &&
+        spec.filterLocal.accepts(entry.sourceId.isLocalSourceId()) &&
             spec.filterRead.accepts(entry.seriesId in spec.readIds) &&
             spec.filterUnread.accepts((counts?.unread ?: 0) > 0) &&
             spec.filterStarted.accepts(counts?.started ?: false) &&

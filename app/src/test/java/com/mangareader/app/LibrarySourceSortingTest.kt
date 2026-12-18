@@ -16,14 +16,12 @@ class LibrarySourceSortingTest {
             sort = LibrarySort.LAST_READ,
             ascending = true,
             randomSeed = 1,
-            filterDownloaded = FilterState.OFF,
             filterLocal = FilterState.OFF,
             filterRead = FilterState.OFF,
             filterUnread = FilterState.OFF,
             filterStarted = FilterState.OFF,
             filterCompleted = FilterState.OFF,
             filterNsfw = FilterState.OFF,
-            downloadedIds = emptySet(),
             readIds = emptySet(),
             counts = emptyMap(),
             nsfwSources = emptyMap(),
@@ -33,5 +31,9 @@ class LibrarySourceSortingTest {
             ),
         )
         assertEquals(listOf(second, first), arrangeLibraryEntries(listOf(first, second), spec))
+        val read = spec.copy(filterRead = FilterState.INCLUDE, readIds = setOf("shared"))
+        assertEquals(listOf(second, first), arrangeLibraryEntries(listOf(first, second, entry("other", "x")), read))
+        assertEquals(emptyList<LibraryEntry>(), arrangeLibraryEntries(listOf(first), read.copy(filterRead = FilterState.EXCLUDE)))
+        assertEquals(false, LibraryArrangeSpec::class.java.declaredFields.any { it.name.contains("download", true) })
     }
 }

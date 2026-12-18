@@ -1,5 +1,6 @@
 package com.mangareader.app
 
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -128,6 +129,12 @@ internal fun LibraryGrid(
                     },
                     state = gridState,
                     modifier = Modifier
+                        .drawWithContent {
+                            drawContent()
+                            if (gridState.layoutInfo.visibleItemsInfo.isNotEmpty()) {
+                                StartupTimings.firstGridFrame()
+                            }
+                        }
                         .fillMaxSize()
                         .padding(horizontal = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
