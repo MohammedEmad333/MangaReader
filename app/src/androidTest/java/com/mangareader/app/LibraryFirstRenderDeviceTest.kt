@@ -41,6 +41,8 @@ class LibraryFirstRenderDeviceTest {
         val scroll = ScrollMemory()
         try {
             prefs.edit().putInt("lib_f_dl", FilterState.INCLUDE.stored)
+                .putString("lib_group", LibraryGroup.UNGROUPED.key)
+                .putString("lib_display", LibraryDisplay.COMFORTABLE_GRID.key)
                 .putBoolean("lib_badge_dl", true).apply()
             assertFalse(LibraryPrefs.anyFilterActive(context))
             Library.add(context, entry)
@@ -69,6 +71,8 @@ class LibraryFirstRenderDeviceTest {
             val restore = prefs.edit().remove("lib_f_dl").remove("lib_badge_dl")
             (before["lib_f_dl"] as? Int)?.let { restore.putInt("lib_f_dl", it) }
             (before["lib_badge_dl"] as? Boolean)?.let { restore.putBoolean("lib_badge_dl", it) }
+            restore.putString("lib_group", before["lib_group"] as? String)
+            restore.putString("lib_display", before["lib_display"] as? String)
             restore.apply()
         }
     }
