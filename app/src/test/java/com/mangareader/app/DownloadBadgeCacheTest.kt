@@ -1,5 +1,6 @@
 package com.mangareader.app
 
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -37,6 +38,23 @@ class DownloadBadgeCacheTest {
         assertTrue(first.isCancelled)
         waiting.awaitAll().forEach { assertEquals(setOf("ok"), it) }
         assertEquals(1, scans)
+    }
+
+    @Test fun chapterInspectionChecksCancellationBetweenPages() {
+        val dir = java.nio.file.Files.createTempDirectory("badge-pages").toFile()
+        try {
+            File(dir, ".complete").writeText("2")
+            val pages = Array(2) { File(dir, "000$it").apply { writeBytes(byteArrayOf(1)) } }
+            var reads = 0
+            assertThrows(CancellationException::class.java) {
+                inspectOfflineChapterEntries(dir, pages, { reads++; true }) {
+                    if (reads > 0) throw CancellationException("stop")
+                }
+            }
+            assertEquals(1, reads)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test fun revisionFolderAndPermissionChangesRejectOldResults() = runBlocking {

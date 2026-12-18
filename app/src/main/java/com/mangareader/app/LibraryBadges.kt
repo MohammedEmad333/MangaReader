@@ -23,25 +23,31 @@ internal suspend fun refreshLibraryBadges(
         publish(null)
         return
     }
+    fun identityOrNull(): BadgeKey? = try {
+        current()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
     repeat(3) { attempt ->
-        var known = false
-        try {
-            val expected = current()
-            known = true
-            if (previous?.storage != expected.storage) publish(null)
-            val ids = verify(expected)
-            known = false
-            val latest = current()
-            if (latest.storage != expected.storage) publish(null)
-            if (latest == expected) {
+        val expected = identityOrNull()
+        if (previous?.storage != expected?.storage) publish(null)
+        if (expected != null) {
+            val ids = try {
+                verify(expected)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null // A failed read is not evidence of an empty index.
+            }
+            val latest = identityOrNull()
+            if (latest?.storage != expected.storage) publish(null)
+            if (ids != null && latest == expected) {
                 publish(LibraryBadges(expected.storage, ids))
                 return
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // A failed read is not evidence of an empty index.
-            if (!known) publish(null)
         }
         if (attempt < 2) delay(250L shl attempt)
     }
@@ -72,6 +78,8 @@ internal fun rememberLibraryBadges(context: Context, enabled: Boolean): Set<Stri
     val storage = remember(revision, resume) {
         try {
             identity().storage
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: RuntimeException) {
             null
         }
@@ -87,5 +95,5 @@ internal fun rememberLibraryBadges(context: Context, enabled: Boolean): Set<Stri
             }
         }, snapshot) { snapshot = it }
     }
-    return snapshot?.takeIf { storage == null || it.storage == storage }?.ids.orEmpty()
+    return snapshot?.ids.orEmpty()
 }

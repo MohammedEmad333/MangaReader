@@ -270,8 +270,12 @@ internal fun findMappedDownloadDirectory(
             val owns = if (!marker.exists()) {
                 root.absolutePath == activeRoot.absolutePath
             } else {
-                marker.isFile && runCatching { marker.readText().trim() in acceptedIds }
-                    .getOrDefault(false)
+                checkpoint?.invoke()
+                marker.isFile && if (checkpoint != null) {
+                    marker.readText().trim() in acceptedIds
+                } else {
+                    runCatching { marker.readText().trim() in acceptedIds }.getOrDefault(false)
+                }
             }
             directory.takeIf { owns }
         }
@@ -298,7 +302,12 @@ internal fun inspectOfflineChapter(dir: File, checkpoint: (() -> Unit)?): Offlin
         throw java.io.IOException("Cannot list downloaded chapter")
     }
     checkpoint?.invoke()
-    return inspectOfflineChapterEntries(dir, files.orEmpty(), ::isUsableReaderPage, checkpoint)
+    val verify: (File) -> Boolean = if (checkpoint == null) {
+        ::isUsableReaderPage
+    } else {
+        { page -> page.isFile && page.length() > 0L && hasUsablePageContent(page) }
+    }
+    return inspectOfflineChapterEntries(dir, files.orEmpty(), verify, checkpoint)
 }
 
 /** One listing can serve both integrity checking and index size accounting. */
@@ -310,7 +319,8 @@ internal fun inspectOfflineChapterEntries(
 ): OfflineChapterIntegrity {
     val marker = File(dir, ".complete")
     val expected = marker.takeIf { it.isFile }?.let {
-        runCatching { it.readText().trim().toIntOrNull() }.getOrNull()
+        if (checkpoint != null) it.readText().trim().toIntOrNull()
+        else runCatching { it.readText().trim().toIntOrNull() }.getOrNull()
     }?.takeIf { it in 1..2000 }
     val files = children.filter { file ->
         checkpoint?.invoke()
