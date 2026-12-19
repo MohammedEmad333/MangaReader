@@ -122,9 +122,9 @@ jobs:
             # The real More entry is opened by the instrumentation test on its synthetic fixture.
             adb pull /data/local/tmp/yomu-reviewed-recovery-entry.png smoke-results/reviewed-recovery-entry.png
             python3 -c 'from pathlib import Path; assert Path("smoke-results/reviewed-recovery-entry.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")'
-            for screen in downloads-tab downloads-sort downloads-audit; do
-              adb pull "/data/local/tmp/yomu-$screen.png" "smoke-results/$screen.png"
-            done
+            adb pull /data/local/tmp/yomu-downloads-tab.png smoke-results/downloads-tab.png
+            adb pull /data/local/tmp/yomu-downloads-sort.png smoke-results/downloads-sort.png
+            adb pull /data/local/tmp/yomu-downloads-audit.png smoke-results/downloads-audit.png
 
       - name: Upload Android instrumentation reports
         if: always()
