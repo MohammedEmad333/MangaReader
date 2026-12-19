@@ -24,7 +24,7 @@ Statuses: **Proposed** (implemented in an open pull request), **Accepted**
 | [0012](0012-supplemental-download-path-owners.md) | Supplement missing download path owners from independent local metadata | Proposed | 2026-12-13 |
 | [0013](0013-explain-unresolved-supplemental-owners.md) | Explain unresolved supplemental download owners | Proposed | 2026-12-14 |
 | [0014](0014-use-verified-tachiyomi-marker-urls.md) | Use verified Tachiyomi marker URLs as supplemental recovery evidence | Proposed | 2026-12-14 |
-| [0015](0015-bounded-reader-page-cache-and-chapter-preload.md) | Bound the reader page cache and preload the next chapter | Proposed | 2026-12-14 |
+| [0015](0015-bounded-reader-page-cache-and-chapter-preload.md) | Bound the reader page cache and preload the next chapter | Accepted | 2026-12-14 |
 | [0017](0017-reviewed-download-index-recovery.md) | Apply reviewed download links in stages | Proposed | 2026-12-19 |
 
 To add one: copy the section layout of an existing record (Context, Decision,

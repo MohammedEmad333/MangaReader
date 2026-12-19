@@ -56,7 +56,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
+import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
 import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
@@ -85,6 +87,7 @@ internal fun ReaderPage(
     onTap: ((Float) -> Unit)? = null,
     widePageMode: ReaderWidePageMode = ReaderWidePageMode.FIT,
     rightToLeft: Boolean = false,
+    imageLoader: ImageLoader? = null,
     onRetry: () -> Unit,
 ) {
     // A placeholder handles no gestures of its own, so where the page owns the
@@ -275,7 +278,8 @@ internal fun ReaderPage(
                 AsyncImage(
                     model = imageModel,
                     contentDescription = null,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
+                    imageLoader = imageLoader ?: context.imageLoader,
+                    modifier = Modifier.fillMaxSize(),
                     contentScale = contentScale,
                     colorFilter = colorFilter,
                     onError = { renderFailed = true },
