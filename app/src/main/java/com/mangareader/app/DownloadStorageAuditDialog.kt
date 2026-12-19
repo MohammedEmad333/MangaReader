@@ -62,6 +62,7 @@ internal fun DownloadStorageAuditDialog(
                         } else {
                             Text("Folder mapping is not ready. Physical totals are available, but index ownership is not established. Run the audit again after indexing to compare bindings.")
                         }
+                        Text("For reviewed recovery, close this audit and use More > Reviewed download recovery.")
                         Text(
                             "Only known download roots are included. Files may change during the scan. " +
                                 "No files are deleted, moved or downloaded by this audit.",

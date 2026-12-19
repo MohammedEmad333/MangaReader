@@ -34,8 +34,8 @@ android {
         // versionCode has to keep increasing or Android refuses the APK as an
         // upgrade - the installed build is replaced in place, so a repeat or a
         // decrease silently leaves the old one on the phone.
-        versionCode = 340
-        versionName = "0.340"
+        versionCode = 341
+        versionName = "0.341"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // User-visible diagnostics (e.g. the cover-failure overlay that tells
         // a 403 from a missing cover). Separate from BuildConfig.DEBUG so the
@@ -241,6 +241,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-gif:2.7.0")
+    implementation("androidx.exifinterface:exifinterface:1.3.7") // same version used by Coil
     // Native AVIF decoding on Android 7+, including large source gallery files.
     implementation("io.github.awxkee:avif-coder:2.2.1")
     implementation("me.saket.telephoto:zoomable-image-coil:0.14.0")

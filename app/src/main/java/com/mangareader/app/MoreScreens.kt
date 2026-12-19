@@ -42,6 +42,7 @@ internal fun MoreTab(
     val context = LocalContext.current
     var incognito by remember { mutableStateOf(prefs(context).getBoolean("incognito", false)) }
     var showCategories by remember { mutableStateOf(false) }
+    var showRecovery by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -97,6 +98,15 @@ internal fun MoreTab(
         Spacer(Modifier.height(8.dp))
 
         MoreCard(
+            icon = Icons.Filled.Download,
+            title = "Reviewed download recovery",
+            subtitle = "Check saved chapters without running ordinary Downloads refresh",
+            onClick = { showRecovery = true },
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        MoreCard(
             icon = Icons.Filled.List,
             title = "Categories",
             subtitle = "Organize your library into collections",
@@ -121,6 +131,10 @@ internal fun MoreTab(
         )
 
         Spacer(Modifier.height(12.dp))
+    }
+
+    if (showRecovery) {
+        ReviewedDownloadRecoveryDialog(onClose = { showRecovery = false })
     }
 
     if (showCategories) {

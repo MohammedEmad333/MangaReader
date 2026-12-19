@@ -482,7 +482,7 @@ internal fun analyzeDownloadRecoveryTargets(
 }
 
 /** Read the index without AtomicFile.openRead(), which may repair a backup file. */
-private fun readDownloadIndexReadOnly(context: Context): Pair<Boolean, List<DownloadIndexRecord>> =
+internal fun readDownloadIndexReadOnly(context: Context): Pair<Boolean, List<DownloadIndexRecord>> =
     runCatching {
         val base = File(context.applicationContext.filesDir, "downloads_index.json")
         val file = when {
@@ -508,7 +508,7 @@ private fun readDownloadIndexReadOnly(context: Context): Pair<Boolean, List<Down
  * Read all three identity maps from download_paths.json without invoking
  * DownloadPaths.load(), rebuild(), or AtomicFile.openRead().
  */
-private fun readDownloadPathIndexReadOnly(context: Context): DownloadPathIndexSnapshot {
+internal fun readDownloadPathIndexReadOnly(context: Context): DownloadPathIndexSnapshot {
     val base = File(context.applicationContext.filesDir, "download_paths.json")
     val files = listOf(base, File(base.path + ".bak")).filter { it.isFile }
     if (files.isEmpty()) {
@@ -571,7 +571,7 @@ private fun readSafeFolderMap(
 }
 
 /** Read a chapter cache without creating directories or asking AtomicFile to repair backups. */
-private fun readChapterCacheReadOnly(
+internal fun readChapterCacheReadOnly(
     context: Context,
     sourceId: String,
     seriesId: String,
@@ -606,7 +606,7 @@ private fun readChapterCacheReadOnly(
     }
 }.getOrDefault(emptyList())
 
-private fun readChapterMarker(directory: File): Pair<Boolean, String?> {
+internal fun readChapterMarker(directory: File): Pair<Boolean, String?> {
     val marker = File(directory, DownloadPaths.ID_MARKER)
     if (!marker.exists()) return false to null
     val id = runCatching {

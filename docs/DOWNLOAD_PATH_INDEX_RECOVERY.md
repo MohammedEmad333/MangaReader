@@ -192,3 +192,55 @@ URL identity is additional evidence, not a recovery action. Candidates still
 pass the ordinary marker, physical-folder, duplicate and path-conflict checks.
 The dry run does not change indexes, markers or download files. See
 [ADR 0014](adr/0014-use-verified-tachiyomi-marker-urls.md).
+
+## Applying separately reviewed exact-marker rows
+
+Open **More > Reviewed download recovery** directly. Do not open the ordinary
+Downloads tab to reach this tool. Maintenance holds ordinary reconciliation
+before the fresh dry run and report import. Save the new TXT locally and use
+it to recheck the separately approved rows. **Choose original dry-run TXT**
+imports the original local report by its reviewed SHA-256; a fresh diagnostic
+report is not approval. Do not attach a private report to GitHub.
+
+First create and verify a fresh password-protected settings backup. Plug in the
+phone and leave its selected storage mounted. An empty, idle queue is safe;
+otherwise pause it and wait until it is idle. Run the read-only preflight and
+keep the separate verified encrypted export of both indexes. Review the
+one-row preview before requesting separate approval for the pilot write. After
+the write, use the in-tool read-back and offline page preview, without opening
+the ordinary Downloads tab or the regular reader. The remaining rows require
+a separate approval. Check the final result again after restarting, before
+allowing normal refresh.
+
+The writer changes only `downloads_index.json` and makes private recovery
+journals and backup copies. It never calls **Rescan identities**. Keep the
+journal and backup on any failure; compare the recorded checksums rather than
+resetting the live index. See [ADR 0017](adr/0017-reviewed-download-index-recovery.md).
+
+### December 2026 device verification
+
+The isolated synthetic rehearsal passed in CI and on a phone on December 19.
+The production recovery then used Yomu 0.341 Preview and the separately reviewed
+original Dry Run 6 TXT. The pilot (report row 129) linked one chapter and its
+saved page opened offline. The separately approved batch linked the remaining
+178 rows: 0 already linked, 0 skipped, and 0 failed. Read-back found 179 of 179
+approved rows indexed and complete. The recovery journal matched the live index,
+and the path index was unchanged.
+
+A fresh, read-only dry run after the writes found 127 complete unlinked folders:
+0 potentially recoverable by exact evidence and 127 needing review. These folders
+were outside the approved write set and remain untouched. Leave them alone unless
+new, independently verified ownership evidence supports a separate reviewed plan.
+The follow-up TXT confirms the result; it is not a substitute for the original
+approved TXT and SHA-256 in the recovery tool.
+
+### Final verification before resuming ordinary refresh
+
+Restart Yomu and return directly to **More > Reviewed download recovery**.
+Reimport the original approved TXT and SHA-256, then run **Check current files
+and recovery journal (read only)**. Verify that all approved rows are indexed
+and complete, the journal matches, and the path index is unchanged. Use **Open
+offline** to check every source sample the tool offers. Only after those checks
+pass, confirm the restart and recheck in the dialog and choose **Accept verified
+recovery and end maintenance**. Wait for verification before closing the dialog.
+If any check fails, leave maintenance in place and retain the journal and backups.

@@ -6,11 +6,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
-import androidx.compose.runtime.LaunchedEffect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -53,16 +53,25 @@ class ReaderPagerDeviceTest {
                 )
             }
         }
-        compose.onNodeWithText("Page 1 couldn't be loaded. Check your connection and try again.").assertExists()
-        compose.onNodeWithText("Page 2 couldn't be loaded. Check your connection and try again.").assertExists()
+        assertPagePlaceholder(1)
+        assertPagePlaceholder(2)
         // Actual emulator touch gesture advances the real horizontal pager.
         compose.onRoot().performTouchInput { swipeLeft() }
         compose.waitForIdle()
-        compose.onNodeWithText("Page 3 couldn't be loaded. Check your connection and try again.").assertExists()
-        compose.onNodeWithText("Page 4 couldn't be loaded. Check your connection and try again.").assertExists()
+        assertPagePlaceholder(3)
+        assertPagePlaceholder(4)
         compose.onRoot().performTouchInput { swipeLeft() }
         compose.waitForIdle()
-        compose.onNodeWithText("Page 5 couldn't be loaded. Check your connection and try again.").assertExists()
+        assertPagePlaceholder(5)
+    }
+
+    private fun assertPagePlaceholder(page: Int) {
+        // Compose 1.7's assertExists also dumps the node's children on the test
+        // thread, which can race with the UI thread updating pager semantics.
+        val count = compose.onAllNodesWithText(
+            "Page $page couldn't be loaded. Check your connection and try again."
+        ).fetchSemanticsNodes().size
+        assertEquals("Expected one placeholder for page $page", 1, count)
     }
 
     @Test fun rtlSpreadDisplaysFirstLogicalPageOnRight() {

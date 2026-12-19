@@ -217,26 +217,36 @@ internal fun auditDownloadStorage(
 
 internal fun scanStoredDownloadStorage(
     context: Context,
+    reviewed: Boolean = false,
     checkpoint: () -> Unit = {},
 ): DownloadStorageAudit {
     val app = context.applicationContext
     // A corrupt identity index must not prevent an independent physical audit.
     // Do not replace it, treat it as empty, or report a fabricated unmatched count.
-    val index = runCatching { DownloadIndexStorage.readForRecovery(app) }
-    val records = index.getOrNull().orEmpty().filter {
+    val (indexReadable, index) = readDownloadIndexReadOnly(app)
+    val records = index.filter {
         it.chapterId.isNotBlank() && it.sourceId.isNotBlank() && it.seriesId.isNotBlank()
     }
     val selected = StorageLocation.chosen(app)
-    val internal = app.filesDir
+    val internal = if (reviewed) app.filesDir.canonicalFile else app.filesDir
     val selectedBase = selected?.let(StorageLocation::appFolderIn)
-    val active = StorageLocation.peekResolvedBase(app)
+    val cached = StorageLocation.peekResolvedBase(app)
+    val active = if (!reviewed) cached else when {
+        selectedBase == null -> internal
+        selectedBase.canonicalPath == selectedBase.absolutePath && StorageLocation.hasAccess(app) &&
+            selectedBase.isDirectory && selectedBase.canRead() && selectedBase.canWrite() -> selectedBase
+        else -> null
+    }
     val modern = listOfNotNull(active, selectedBase, internal)
         .map { File(it, StorageLocation.DOWNLOADS) }.distinctBy { it.absolutePath }
     val legacy = listOfNotNull(active, selected, internal, selectedBase)
         .map { File(it, StorageLocation.CHAPTERS) }.distinctBy { it.absolutePath }
     // Do not call pathFor(): that may load/rebuild metadata or wait for
     // legacy recovery. Unknown ownership does not prevent physical totals.
-    val paths = DownloadPaths.snapshotForAudit()
+    // The dedicated entry opens before Downloads refresh has hydrated the map.
+    val paths = if (reviewed) readDownloadPathIndexReadOnly(app)
+        .takeIf { it.readable && !it.loadedFromBackup }?.chapters
+    else DownloadPaths.snapshotForAudit()
     val available = paths != null && active != null
     val bindings = if (paths != null && active != null) records.map {
         checkpoint()
@@ -253,7 +263,7 @@ internal fun scanStoredDownloadStorage(
         modern.map { DownloadAuditRoot(it) } + legacy.map { DownloadAuditRoot(it, legacy = true) },
         bindings,
         selectedUnavailable = selectedBase != null && active != selectedBase,
-        indexReadable = index.isSuccess,
+        indexReadable = indexReadable,
         bindingsAvailable = available,
         checkpoint = checkpoint,
     )
