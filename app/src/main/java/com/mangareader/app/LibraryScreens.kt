@@ -196,19 +196,7 @@ internal fun LibraryTab(
         scroll = scroll,
     )
     if (derived == null) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            ErrorBanner(error)
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "Preparing library…",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        LibraryPreparationPending(error)
         return
     }
 
@@ -362,4 +350,31 @@ internal fun LibraryTab(
             localTick++
         },
     )
+}
+
+@Composable
+internal fun LibraryPreparationPending(error: String?) {
+    var showProgress by remember { mutableStateOf(false) }
+    // This effect only exists while the grid is pending, so readiness (or
+    // leaving the tab) cancels the delay instead of holding back the grid.
+    LaunchedEffect(Unit) {
+        delay(450L)
+        showProgress = true
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ErrorBanner(error)
+        if (showProgress) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "Preparing library…",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }
