@@ -1,6 +1,7 @@
 # MangaReader / Yomu — Current Project Handoff
 
-**Last verified:** 2026-12-17  
+**Base repository and release snapshot:** 2026-12-17\
+**Download recovery update:** 2026-12-19\
 **Repository:** [MohammedEmad333/MangaReader](https://github.com/MohammedEmad333/MangaReader)  
 **Connected GitHub account:** `MohammedEmad333`  
 **Default branch:** `main`  
@@ -24,7 +25,7 @@ Important repository boundaries:
 - `.github/workflows/build.yml`: validation, JVM tests, APK packaging, manual signing and optional publishing.
 - `docs/ARCHITECTURE.md`: current architecture.
 - `docs/adr/`: architectural decisions.
-- `docs/DOWNLOAD_PATH_INDEX_RECOVERY.md`: download identity and read-only recovery design.
+- `docs/DOWNLOAD_PATH_INDEX_RECOVERY.md`: download identity, reviewed recovery workflow, and device verification.
 
 ## 2. Verified repository state
 
@@ -121,71 +122,24 @@ The latest published GitHub release at last verification is the rolling prerelea
 - [Latest published release](https://github.com/MohammedEmad333/MangaReader/releases/tag/latest)
 - [Release signing procedure](RELEASE_SIGNING.md)
 
-## 6. Download recovery work — current critical thread
+## 6. Reviewed download recovery
 
-The goal is to identify legacy downloaded folders whose chapter markers and path-index ownership became disconnected, without risking the user's downloaded pages.
+The approved December 19, 2026 recovery writes and read-back checks passed:
+1 pilot row and 178 batch rows linked, with all 179 approved rows indexed and
+complete. The journal matched and the path index was unchanged. A fresh read-only
+dry run found 127 unlinked complete folders, none recoverable by exact evidence.
+Those ownership gaps are not approved for recovery.
 
-### Recovery PRs already merged
+- PR #542 added verified Tachiyomi marker URL evidence for the dry run.
+- PR #550 implemented the staged, reviewed writer in [ADR 0017](adr/0017-reviewed-download-index-recovery.md).
+- PR #554 added direct access from **More**, before ordinary Downloads refresh.
+- [Recovery results and final checks](DOWNLOAD_PATH_INDEX_RECOVERY.md#december-2026-device-verification).
 
-- PR #539: distinguished missing vs ambiguous source/series owners and listed detailed path-index reasons.
-- PR #540: added supplemental missing-owner evidence from persisted `SourceNames` and source-qualified Library entries.
-- PR #541: added detailed reasons explaining why supplemental evidence did not resolve an owner.
-- PR #542: added verified Tachiyomi marker URL identity as additional local evidence.
-
-Relevant files:
-- `app/src/main/java/com/mangareader/app/DownloadRecoveryDryRun.kt`
-- `app/src/main/java/com/mangareader/app/DownloadRecoverySupplementalOwners.kt`
-- `app/src/main/java/com/mangareader/app/DownloadRecoveryUnresolvedDiagnostics.kt`
-- `app/src/main/java/com/mangareader/app/DownloadRecoveryMarkerIdentity.kt`
-- `app/src/test/java/com/mangareader/app/DownloadRecoveryMarkerIdentityTest.kt`
-- `docs/DOWNLOAD_PATH_INDEX_RECOVERY.md`
-- ADRs 0009 and 0011–0014.
-
-### Latest device report received before PR #542
-
-The latest report supplied in this conversation was **Dry Run 5**, generated before the PR #542 marker-URL change was merged. It reported:
-
-| Metric | Result |
-|---|---:|
-| Complete unlinked folders analyzed | 306 |
-| Exact marker matches / proposals | 178 |
-| Needs review | 128 |
-| Files in the analyzed folders | 8,716 |
-| Total size | approximately 2.85 GB |
-
-The 178 were **proposals**, not restored folders. No actual recovery was performed.
-
-The 128 unresolved folders were reported as:
-- ManhwaBuddy: 98 — source was identified, but saved Library titles did not match the affected series folder names (the report described 12 Library series for this source).
-- HentaiSco: 28 — two affected series-folder names did not match the saved Library titles (the report described 207 Library series).
-- SpyFakku: 1 — no matching saved Library title among the report's 2,611 entries.
-- HentaiEnvy: 1 — eight possible source IDs matched; source ownership remained ambiguous.
-
-These are Dry Run 5 findings, not a current post-PR-542 measurement. **The URL identity implementation has not yet been validated against a newer device-generated recovery report.**
-
-### What PR #542 added
-
-Tachiyomi chapter markers use the numeric source ID plus chapter URL. The resolver:
-- Accepts a missing source owner only when the marker's `tachi:<id>` maps to a persisted `SourceNames` entry that independently matches the stored source folder.
-- Rejects malformed numeric-prefixed markers rather than falling back to weaker guessing.
-- Compares chapter URLs only with source-qualified Library series IDs for the same numeric source.
-- Accepts only a unique exact URL, same resource path under the defined query rule, or strict same-origin path-segment ancestor.
-- Rejects ambiguous URL matches; it does not choose the first Library row.
-- Performs local parsing only; it makes no network requests.
-- Sends candidates through the existing physical-folder, marker uniqueness, duplicate identity and path-conflict checks.
-
-The source code and tests are authoritative for the exact matching behavior. Do not assume every extension uses a series URL that is an ancestor of its chapter URL; unsupported or ambiguous URL layouts must remain unresolved.
-
-### Exact next steps for recovery
-
-1. On the phone, install `app-preview.apk` from the signed 0.340 artifact above, over the existing installation. Do **not** uninstall the app or clear its data.
-2. Open **Downloads → Storage audit → Generate recovery dry-run TXT**.
-3. Share the new report (call it Dry Run 6 for tracking).
-4. Compare it with Dry Run 5: exact proposals, review count, source/series ownership reasons, duplicate markers, conflicts, and any new URL-evidence matches.
-5. Review every newly proposed identity before considering a separate recovery writer.
-6. Do not perform actual recovery, write markers, rebuild indexes, move/delete pages or re-download content without a separate reviewed plan and explicit user approval.
-
-**Safety invariant:** a dry run is read-only. A proposal is not permission to mutate the user's downloads.
+Do not repeat the approved writes. If the device is still in maintenance, follow
+the documented restart, read-only check and offline samples before accepting the
+verified result. Keep the original reviewed TXT and backups private. Investigate
+remaining ownership gaps read-only unless new evidence and a separate approval
+justify a write.
 
 ## 7. Current architecture and validation rules
 
@@ -202,34 +156,23 @@ The source code and tests are authoritative for the exact matching behavior. Do 
 
 ## 8. Open work and risks
 
-1. **PR #546:** review and decide whether to merge the ADR 0015 status change. Its CI passed, but it was still open at last verification.
-2. **Dry Run 6:** not yet received after PR #542. This is the immediate recovery task.
-3. **128 old unresolved folders:** Dry Run 5 showed source-specific title/URL mismatches and one ambiguous source. Do not guess source-specific URL rules without evidence from the saved IDs and real extension behavior.
-4. **Reader cache/preload:** PR #543 is merged; real-device/real-source validation remains a documented risk.
-5. **Official release:** latest published version remains 0.339. Version 0.340 is signed Preview only; publishing was skipped.
-6. **No actual download recovery has been performed** in this workstream.
+1. **127 unresolved folders:** do not infer owners from folder names or rewrite the indexes. A fresh dry run is diagnostic only.
+2. **Reader cache/preload:** PR #543 is merged; real-device and real-source validation remain a documented risk.
+3. **Latest release and Preview:** verify GitHub before relying on the historical artifact and publication details below.
 
 ## 9. Handover verification checklist
 
-Before continuing in a new conversation:
-- Re-fetch `main` and confirm its latest SHA; this handoff records the 2026-12-17 snapshot, not a permanent truth.
-- Re-check PR #546 and its CI before deciding whether to merge it.
-- Re-check artifact expiry before attempting to download artifact `17072367674`; it expires 2026-12-24 02:09:59 UTC.
-- If the artifact expired, run the manual Build APK workflow on current `main` with `release` and `publish` left unchecked, then verify the signer and non-debuggable preview.
-- Continue with Dry Run 6 and preserve the read-only invariant.
+- Re-fetch `main` and verify the latest SHA, open PRs, and Actions runs.
+- Check artifact provenance, expiry, signing and build variant before installing a Preview.
+- Use the December 19 recovery results above. Do not rerun Dry Run 6 as a write set.
 
 ## 10. Ready-to-copy continuation prompt
 
-> Continue the MohammedEmad333/MangaReader (Yomu) project from `docs/PROJECT_HANDOFF.md`. First verify the current `main` SHA, open PRs and latest GitHub Actions; do not assume the recorded snapshot is still current. PR #542's Tachiyomi marker URL identity change is merged. The last device report (Dry Run 5, before PR #542) had 178 exact proposals and 128 unresolved folders across 306 folders. The signed Yomu 0.340 Preview artifact is run #49955682454, artifact #17072367674, but verify it has not expired. The immediate task is to install the signed Preview and obtain Dry Run 6, then compare the new proposals and unresolved reasons. Keep all download recovery read-only; do not write markers, repair indexes, move/delete pages or re-download anything without a separately reviewed plan and my explicit approval. PR #546 is open to mark ADR 0015 Accepted; inspect its current status before deciding what to do. Use only the connected GitHub account MohammedEmad333 and work through focused branches and PRs.
-
+> Continue the MohammedEmad333/MangaReader (Yomu) project from `docs/PROJECT_HANDOFF.md`. Verify current `main`, open PRs, Actions and artifact status. The December 19 reviewed recovery linked all 179 approved rows. The follow-up dry run found 127 needing review and none recoverable by exact evidence. Do not repeat the writes or touch the remaining folders without new, independently verified ownership evidence and separate approval. If the device is still in maintenance, follow the final verification steps in `docs/DOWNLOAD_PATH_INDEX_RECOVERY.md`. Use only the connected GitHub account MohammedEmad333 and work through focused branches and PRs.
 
 ---
 
-## Verified continuation update — 2026-12-17
-
-**Latest verified main:** `fbf6f3f1ff9f8f74ebdf01b3ae457cef10ad0a2b`  
-**Latest merged feature:** PR #543 (reader cache/preload performance).  
-**Current app version:** 0.340.
+## Historical CI and release snapshot (2026-12-17)
 
 ### CI and signed Preview
 - Main push build #49930884303 passed.
@@ -240,28 +183,3 @@ Before continuing in a new conversation:
 - `app-preview.apk` was verified not debuggable.
 - Artifact link: https://github.com/MohammedEmad333/MangaReader/actions/runs/49955682454/artifacts/17072367674
 - Latest published release remained `Yomu v0.339`; 0.340 is a signed Preview, not a published release.
-
-### Open PR #546
-- https://github.com/MohammedEmad333/MangaReader/pull/546
-- Documentation-only: marks ADR 0015 and its index entry Accepted after PR #543 merged the implementation.
-- Head: `808a978b9dd99309cd1c8be8812ed374efef49a1`.
-- CI #49955354479 passed.
-- Still open/unmerged at last verification. Re-check before action.
-
-### Download recovery state
-- PRs #539–#542 are merged; PR #542 introduced strict Tachiyomi marker source/URL identity evidence.
-- Latest device report received before PR #542 was Dry Run 5: 306 complete unlinked folders, 178 exact-marker proposals (58.2%), 128 needing review, 8,716 files, about 2.85 GB.
-- Dry Run 5 unresolved distribution: ManhwaBuddy 98, HentaiSco 28, SpyFakku 1, HentaiEnvy 1 (eight possible source IDs).
-- The 178 are proposals, not recovered folders. No actual recovery was performed.
-- **Dry Run 6 has not yet been received.** Install the signed 0.340 Preview over the existing app without clearing data, then run Downloads → Storage audit → Generate recovery dry-run TXT.
-- Preserve READ ONLY: no index writes, marker writes, moves, deletes or redownloads without a separately reviewed plan and explicit approval.
-
-### Immediate next steps
-1. Re-check current main SHA, PRs and workflows.
-2. Review/merge PR #546 only after confirming the ADR 0015 status change is accurate and CI/review policy is satisfied.
-3. Verify the signed artifact has not expired; otherwise create a new manual Build APK on main with release/publish unchecked.
-4. Obtain Dry Run 6 and compare folder-by-folder proposals and unresolved reasons with Dry Run 5.
-5. Keep recovery read-only until every proposed identity and page-integrity condition is independently reviewed.
-
-### Ready-to-copy continuation prompt
-> Continue Yomu/MangaReader from `docs/PROJECT_HANDOFF.md`. First re-check the current main SHA, open PRs and GitHub Actions; the handoff is a snapshot. PR #542's Tachiyomi marker URL evidence is merged. The latest received device report (Dry Run 5, before PR #542) had 178 exact proposals and 128 review folders out of 306. Signed Yomu 0.340 Preview is run #49955682454, artifact #17072367674; verify expiry before using it. Get a fresh Dry Run 6 after installing Preview, compare it with Dry Run 5, and keep recovery READ ONLY. PR #546 is an open documentation-only change to accept ADR 0015; inspect it before deciding. Use only connected GitHub account MohammedEmad333 and focused PRs. Do not modify download files, markers or indexes without a separate reviewed plan and my explicit approval.
