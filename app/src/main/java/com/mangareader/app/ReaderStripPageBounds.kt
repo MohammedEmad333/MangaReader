@@ -22,10 +22,14 @@ internal fun readerStripPageSlots(
     pages: List<File?>,
     retryGenerations: Map<Int, Int>,
     previous: List<ReaderStripPageSlot?>,
+    priorityWindow: IntRange? = null,
     readBounds: (File) -> ReaderStripPageBounds? = ::readReaderStripBounds,
 ): List<ReaderStripPageSlot?> = pages.mapIndexed { index, file ->
-    val revision = readerImageFileRevision(file, retryGenerations[index] ?: 0) ?: return@mapIndexed null
     val cached = previous.getOrNull(index)
+    if (priorityWindow != null && index !in priorityWindow) {
+        return@mapIndexed cached?.takeIf { it.revision.file == file }
+    }
+    val revision = readerImageFileRevision(file, retryGenerations[index] ?: 0) ?: return@mapIndexed null
     if (cached?.revision == revision) return@mapIndexed cached
     val bounds = if (revision.length > 0) readBounds(revision.file) else null
     // If inspection raced a replacement, keep a safe slot and try this new
