@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -332,11 +333,11 @@ internal fun AnimeOfflineDownloadsPanel(query: String) {
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    IconButton(onClick = { pendingDelete = item }) {
-                                        Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = "Delete offline episode",
-                                            tint = MaterialTheme.colorScheme.error,
+                                    key(item.path) {
+                                        DownloadsDeleteMenu(
+                                            title = item.title,
+                                            actionLabel = "Delete offline episode",
+                                            onDelete = { pendingDelete = item },
                                         )
                                     }
                                 }

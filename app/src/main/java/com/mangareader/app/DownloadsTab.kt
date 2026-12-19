@@ -28,7 +28,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -273,8 +272,9 @@ internal fun DownloadsTab(
                     }
                 }
             },
-            partial = !currentComplete || load.storageUnavailable || load.error != null ||
-                load.unverifiedRecords > 0,
+            checkingIndex = !load.complete || delivered.first != revision,
+            indexProgress = load.progress,
+            scanSlow = scanSlow,
             onCheckOffline = {
                 if (!checkingOffline && !auditingStorage && currentComplete && load.error == null) scope.launch {
                     checkingOffline = true
@@ -299,27 +299,6 @@ internal fun DownloadsTab(
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
             )
-        }
-        if (!load.complete || delivered.first != revision) {
-            val progress = load.progress
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(progress?.label ?: "Preparing local download check…", style = MaterialTheme.typography.bodySmall)
-                val total = progress?.total
-                if (progress != null && total != null && total > 0) {
-                    LinearProgressIndicator(
-                        progress = { (progress.checked.toFloat() / total).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-                if (scanSlow) {
-                    Text("Indexing continues when you switch apps.", style = MaterialTheme.typography.bodySmall)
-                }
-            }
         }
         val loadWarning = load.error ?: if (load.complete && (load.storageUnavailable || load.unverifiedRecords > 0)) {
             "Recheck storage access and saved chapters."
