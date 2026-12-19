@@ -30,12 +30,15 @@ object Downloads {
      * This is deliberately below every caller: badges, filters, the reader,
      * deletion, and size calculations must all agree on the same folder.
      */
-    fun dirFor(context: Context, chapterId: String): File {
+    fun dirFor(context: Context, chapterId: String): File = dirFor(context, chapterId, null)
+
+    internal fun dirFor(context: Context, chapterId: String, checkpoint: (() -> Unit)?): File {
         val storedId = DownloadAliases.resolve(context, chapterId)
+        checkpoint?.invoke()
         val assigned = DownloadPaths.pathFor(context, storedId)
         return resolveDownloadDirectory(
             downloadsRoot(context), StorageLocation.downloadReadRoots(context),
-            StorageLocation.legacyReadRoots(context), storedId, chapterId, assigned,
+            StorageLocation.legacyReadRoots(context), storedId, chapterId, assigned, checkpoint,
         )
     }
 
@@ -226,13 +229,14 @@ internal fun resolveDownloadDirectory(
     storedId: String,
     chapterId: String,
     assigned: String?,
+    checkpoint: (() -> Unit)? = null,
 ): File {
     val name = offlineKey(storedId)
-    fun legacyDir(): File? = legacyRoots.asSequence().map { File(it, name) }.firstOrNull { it.exists() }
+    fun legacyDir(): File? = legacyRoots.asSequence().map { File(it, name) }.firstOrNull { checkpoint?.invoke(); it.exists() }
     if (assigned != null) {
         val mapped = File(activeRoot, assigned)
         findMappedDownloadDirectory(
-            activeRoot, modernRoots, assigned, setOf(storedId, chapterId),
+            activeRoot, modernRoots, assigned, setOf(storedId, chapterId), checkpoint,
         )?.let { return it }
         legacyDir()?.let { return it }
         val hashed = File(activeRoot, name)
@@ -253,24 +257,30 @@ internal fun findMappedDownloadDirectory(
     readRoots: List<File>,
     path: String,
     acceptedIds: Set<String>,
+    checkpoint: (() -> Unit)? = null,
 ): File? {
     if (!isSafeStoredChapterPath(path) || acceptedIds.isEmpty()) return null
     val candidates = (listOf(activeRoot) + readRoots)
         .distinctBy { it.absolutePath }
         .mapNotNull { root ->
+            checkpoint?.invoke()
             val directory = File(root, path)
             if (!directory.isDirectory) return@mapNotNull null
             val marker = File(directory, DownloadPaths.ID_MARKER)
             val owns = if (!marker.exists()) {
                 root.absolutePath == activeRoot.absolutePath
             } else {
-                marker.isFile && runCatching { marker.readText().trim() in acceptedIds }
-                    .getOrDefault(false)
+                checkpoint?.invoke()
+                marker.isFile && if (checkpoint != null) {
+                    marker.readText().trim() in acceptedIds
+                } else {
+                    runCatching { marker.readText().trim() in acceptedIds }.getOrDefault(false)
+                }
             }
             directory.takeIf { owns }
         }
     if (candidates.size <= 1) return candidates.firstOrNull()
-    return candidates.firstOrNull { inspectOfflineChapter(it).isComplete }
+    return candidates.firstOrNull { inspectOfflineChapter(it, checkpoint).isComplete }
         ?: candidates.first()
 }
 
@@ -283,20 +293,37 @@ internal data class OfflineChapterIntegrity(
     val isComplete: Boolean,
 )
 
-internal fun inspectOfflineChapter(dir: File): OfflineChapterIntegrity =
-    inspectOfflineChapterEntries(dir, dir.listFiles().orEmpty(), ::isUsableReaderPage)
+internal fun inspectOfflineChapter(dir: File): OfflineChapterIntegrity = inspectOfflineChapter(dir, null)
+
+internal fun inspectOfflineChapter(dir: File, checkpoint: (() -> Unit)?): OfflineChapterIntegrity {
+    checkpoint?.invoke()
+    val files = dir.listFiles()
+    if (checkpoint != null && files == null && dir.isDirectory) {
+        throw java.io.IOException("Cannot list downloaded chapter")
+    }
+    checkpoint?.invoke()
+    val verify: (File) -> Boolean = if (checkpoint == null) {
+        ::isUsableReaderPage
+    } else {
+        { page -> page.isFile && page.length() > 0L && hasUsablePageContent(page) }
+    }
+    return inspectOfflineChapterEntries(dir, files.orEmpty(), verify, checkpoint)
+}
 
 /** One listing can serve both integrity checking and index size accounting. */
 internal fun inspectOfflineChapterEntries(
     dir: File,
     children: Array<out File>,
     verifyPage: (File) -> Boolean,
+    checkpoint: (() -> Unit)? = null,
 ): OfflineChapterIntegrity {
     val marker = File(dir, ".complete")
     val expected = marker.takeIf { it.isFile }?.let {
-        runCatching { it.readText().trim().toIntOrNull() }.getOrNull()
+        if (checkpoint != null) it.readText().trim().toIntOrNull()
+        else runCatching { it.readText().trim().toIntOrNull() }.getOrNull()
     }?.takeIf { it in 1..2000 }
     val files = children.filter { file ->
+        checkpoint?.invoke()
         isStoredChapterPage(file) || isIndexedUnreadableChapterPage(file)
     }
     val indexed = files.mapNotNull { file ->
@@ -306,7 +333,7 @@ internal fun inspectOfflineChapterEntries(
         (0 until expected).filter { indexed[it].isNullOrEmpty() }
     val invalid = indexed.entries.filter { (number, entries) ->
         (expected != null && number !in 0 until expected) ||
-            entries.size != 1 || entries.any { !verifyPage(it) }
+            entries.size != 1 || entries.any { checkpoint?.invoke(); !verifyPage(it) }
     }.map { it.key }.sorted()
     return OfflineChapterIntegrity(
         expectedPages = expected,

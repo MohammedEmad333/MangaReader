@@ -78,7 +78,7 @@ import java.io.File
 /**
  * The corner markers a series cell can carry, gathered **once per screen**.
  *
- * Every field here is a whole-store read: `DownloadIndex.seriesIds` parses an
+ * Every field here is a whole-store read: `DownloadIndex.verifiedIds` parses an
  * index file, `SeriesIndex.all` parses one JSON string, `Categories.seriesIn`
  * parses the assignment map. Asking any of them per row is §5's "an import is a
  * load test" — the category chips did exactly that and froze the app at 3567
@@ -128,7 +128,15 @@ internal fun rememberEntryMarks(tick: Int): EntryMarks {
             EntryMarks(
                 readIds = if (readCat == null) emptySet()
                 else Categories.seriesIn(context, readCat.id),
-                downloadedIds = if (badgeDl) DownloadIndex.seriesIds(context) else emptySet(),
+                downloadedIds = if (badgeDl) {
+                    try {
+                        DownloadIndex.verifiedIds(context, DownloadIndex.badgeKey(context))
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptySet()
+                    }
+                } else emptySet(),
                 unread = if (badgeUnread) {
                     SeriesIndex.all(context)
                         .mapValues { (_, c) -> c.unread }
