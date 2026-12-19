@@ -1,0 +1,91 @@
+name: Yomu Rehearsal APK
+
+on:
+  push:
+    branches: [rehearsal/download-index-recovery]
+    paths: ['.github/workflows/yomu-rehearsal.yml', 'app/**', 'gradle/**', 'source-api/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yomu-rehearsal
+  cancel-in-progress: true
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      APK: app/build/outputs/apk/rehearsal/app-rehearsal.apk
+      TEST_APK: app/build/outputs/apk/androidTest/rehearsal/app-rehearsal-androidTest.apk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+      - name: Build the isolated app and instrumentation APK
+        run: ./gradlew -PyomuRehearsalTests=true :app:assembleRehearsal :app:assembleRehearsalAndroidTest --build-cache
+      - name: Verify package, label, permissions and debug signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$SDK_TOOLS/aapt" dump badging "$APK" > app-badging.txt
+          grep -q "^package: name='com.mangareader.app.rehearsal' " app-badging.txt
+          grep -qx "application-label:'Yomu Rehearsal'" app-badging.txt
+          "$SDK_TOOLS/aapt" dump permissions "$APK" > app-permissions.txt
+          if grep -E "android.permission.(INTERNET|MANAGE_EXTERNAL_STORAGE|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_|REQUEST_INSTALL_PACKAGES|REQUEST_DELETE_PACKAGES)" app-permissions.txt; then exit 1; fi
+          "$SDK_TOOLS/apksigner" verify --verbose --print-certs "$APK" | tee apk-signing.txt
+          expected="$(keytool -exportcert -alias androiddebugkey -keystore "$HOME/.android/debug.keystore" -storepass android | sha256sum | cut -d' ' -f1)"
+          grep -Fxq "Signer #1 certificate SHA-256 digest: $expected" apk-signing.txt
+          sha256sum "$APK" | tee apk-sha256.txt
+      - name: Enable KVM acceleration
+        run: sudo chmod 666 /dev/kvm
+      - name: Rehearse in Android 12 (API 31) with network disabled
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 31
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -camera-back none -camera-front none -memory 3072 -cores 2
+          disable-animations: true
+          script: |
+            adb install "$APK"
+            adb install "$TEST_APK"
+            adb shell dumpsys battery set ac 1
+            adb shell svc wifi disable
+            adb shell svc data disable
+            adb shell am instrument -w -r -e class com.mangareader.app.DownloadRecoveryRehearsalDeviceTest com.mangareader.app.rehearsal.test/androidx.test.runner.AndroidJUnitRunner | tee rehearsal-result.txt
+            grep -Fq 'OK (1 test)' rehearsal-result.txt
+            adb exec-out "run-as com.mangareader.app.rehearsal cat 'files/downloads/RehearsalSource/RehearsalSeries/Chapter 1/0000.png'" > rehearsal-page.png
+            test -s rehearsal-page.png
+            sha256sum --check apk-sha256.txt
+      - name: Upload emulator result and APK verification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: yomu-rehearsal-verification
+          path: |
+            rehearsal-result.txt
+            rehearsal-page.png
+            app-badging.txt
+            app-permissions.txt
+            apk-signing.txt
+            apk-sha256.txt
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload the verified rehearsal APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: yomu-rehearsal-apk
+          path: ${{ env.APK }}
+          if-no-files-found: error
+          retention-days: 7
