@@ -241,6 +241,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-gif:2.7.0")
+    implementation("androidx.exifinterface:exifinterface:1.3.7") // same version used by Coil
     // Native AVIF decoding on Android 7+, including large source gallery files.
     implementation("io.github.awxkee:avif-coder:2.2.1")
     implementation("me.saket.telephoto:zoomable-image-coil:0.14.0")
