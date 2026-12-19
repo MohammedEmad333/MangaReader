@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
+import coil.ImageLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -53,6 +54,7 @@ internal fun ReaderLongStripPages(
     textColor: Color,
     pageGap: Dp,
     onRetryPage: (Int) -> Unit,
+    imageLoader: ImageLoader? = null,
 ) {
     val currentPages by rememberUpdatedState(pages)
     var retryGenerations by remember(chapterIndex) { mutableStateOf(emptyMap<Int, Int>()) }
@@ -136,6 +138,7 @@ internal fun ReaderLongStripPages(
                     modifier = Modifier.fillMaxWidth().height(with(density) { slotHeight.toDp() }),
                     contentScale = ContentScale.Fit,
                     textColor = textColor,
+                    imageLoader = imageLoader,
                     onRetry = {
                         retryGenerations = retryGenerations + (index to (generation + 1))
                         onRetryPage(index)
