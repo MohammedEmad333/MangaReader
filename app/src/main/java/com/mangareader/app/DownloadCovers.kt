@@ -18,10 +18,15 @@ import java.io.File
 internal object DownloadCovers {
 
     private fun dir(context: Context): File =
-        File(context.applicationContext.filesDir, "download_covers").apply { mkdirs() }
+        File(context.applicationContext.filesDir, "download_covers")
 
     private fun fileFor(context: Context, sourceId: String, seriesId: String): File =
         File(dir(context), downloadCoverCacheKey(sourceId, seriesId) + ".cover")
+
+    /** Read-only lookup for old index rows that no longer carry the cover path. */
+    fun cached(context: Context, sourceId: String, seriesId: String): File? =
+        if (sourceId.isBlank() || seriesId.isBlank()) null
+        else fileFor(context, sourceId, seriesId).takeIf { it.isFile && it.length() > 0L }
 
     /**
      * Ensures the series cover exists locally and returns the local absolute path.
@@ -35,6 +40,7 @@ internal object DownloadCovers {
 
         val target = fileFor(context, item.sourceId, item.seriesId)
         if (target.isFile && target.length() > 0L) return target.absolutePath
+        target.parentFile?.mkdirs()
 
         val source = File(item.cover)
         val saved = if (source.isFile) {

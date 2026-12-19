@@ -1,40 +1,52 @@
 package com.mangareader.app
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DownloadsHeader(
     seriesCount: Int,
@@ -45,65 +57,88 @@ internal fun DownloadsHeader(
     onOpenQueue: () -> Unit,
     onCheckOffline: () -> Unit,
     checkingOffline: Boolean,
-    partial: Boolean = false,
     previousSnapshot: Boolean = false,
     onAuditStorage: () -> Unit = {},
     auditingStorage: Boolean = false,
     auditEnabled: Boolean = true,
     repairEnabled: Boolean = auditEnabled,
+    checkingIndex: Boolean = false,
+    indexProgress: DownloadScanProgress? = null,
+    scanSlow: Boolean = false,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.background,
-        modifier = Modifier.fillMaxWidth(),
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 18.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Text("Downloads", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            FilledTonalButton(onClick = onOpenQueue) {
+                Text(
+                    when {
+                        failedCount > 0 && queued > 0 -> "$queued queued · $failedCount failed"
+                        failedCount > 0 -> "$failedCount failed"
+                        queued > 0 -> "$queued queued"
+                        else -> "Queue"
+                    },
+                )
+            }
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = MaterialTheme.shapes.large,
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Downloads", style = MaterialTheme.typography.headlineSmall)
+                val label = if (previousSnapshot) "previously verified" else "verified"
+                Text(
+                    if (seriesCount > 0) "$seriesCount series · $downloadCount $label · ${formatBytes(totalSize)}"
+                    else "Your offline manga and anime",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                if (checkingIndex) {
                     Text(
-                        if (seriesCount > 0) {
-                            val label = when {
-                                previousSnapshot -> "previously verified"
-                                partial -> "verified downloads"
-                                else -> "downloads"
-                            }
-                            "$seriesCount series · $downloadCount $label · ${formatBytes(totalSize)}"
-                        } else {
-                            "Your offline manga and anime"
-                        },
+                        indexProgress?.label ?: "Preparing local download check…",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    val total = indexProgress?.total
+                    if (indexProgress != null && total != null && total > 0) {
+                        LinearProgressIndicator(
+                            progress = { (indexProgress.checked.toFloat() / total).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else if (!auditingStorage && !checkingOffline) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    if (scanSlow) {
+                        Text("Indexing continues when you switch apps.", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-                FilledTonalButton(onClick = onOpenQueue) {
+                if (auditingStorage || checkingOffline) {
                     Text(
-                        when {
-                            failedCount > 0 && queued > 0 -> "$queued queued · $failedCount failed"
-                            failedCount > 0 -> "$failedCount failed"
-                            queued > 0 -> "$queued queued"
-                            else -> "Queue"
-                        },
+                        if (auditingStorage) "Auditing storage…" else "Checking offline chapters…",
+                        style = MaterialTheme.typography.bodySmall,
                     )
+                    if (!checkingIndex || (indexProgress?.total ?: 0) <= 0) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
                 }
-            }
-            OutlinedButton(
-                onClick = onCheckOffline,
-                enabled = repairEnabled && !auditingStorage && !checkingOffline,
-            ) {
-                Text(if (checkingOffline) "Checking offline chapters…" else "Check offline chapters")
-            }
-            TextButton(
-                onClick = onAuditStorage,
-                enabled = auditEnabled && !auditingStorage && !checkingOffline,
-            ) {
-                Text(if (auditingStorage) "Auditing storage…" else "Storage audit")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = onCheckOffline,
+                        enabled = repairEnabled && !auditingStorage && !checkingOffline,
+                    ) { Text("Check offline chapters") }
+                    TextButton(
+                        onClick = onAuditStorage,
+                        enabled = auditEnabled && !auditingStorage && !checkingOffline,
+                    ) { Text("Storage audit") }
+                }
             }
         }
     }
@@ -147,47 +182,38 @@ internal fun DownloadsTools(
                 shape = MaterialTheme.shapes.large,
             )
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                DownloadsMediaFilter.entries.forEach { option ->
-                    FilterChip(
-                        selected = mediaFilter == option,
-                        onClick = { onMediaFilterChange(option) },
-                        label = { Text(option.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
-                    )
+                DownloadsViewMenu(label = "Type: ${mediaFilter.label}", modifier = Modifier.weight(1f)) { close ->
+                    DownloadsMediaFilter.entries.forEach { option ->
+                        DownloadsMenuOption(option.label, mediaFilter == option) {
+                            onMediaFilterChange(option)
+                            close()
+                        }
+                    }
                 }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DownloadsSortMode.entries.forEach { option ->
-                    FilterChip(
-                        selected = sortMode == option,
-                        onClick = { onSortModeChange(option) },
-                        label = { Text(option.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
-                    )
-                }
-                TextButton(onClick = { onDescendingChange(!descending) }) {
-                    Text(if (descending) "Descending ↓" else "Ascending ↑")
-                }
-                if (downloadsViewIsActive(query, sortMode, descending, mediaFilter)) {
-                    TextButton(onClick = onClear) { Text("Reset") }
+                val direction = if (descending) "↓" else "↑"
+                DownloadsViewMenu(label = "Sort: ${sortMode.label} $direction", modifier = Modifier.weight(1f)) { close ->
+                    DownloadsSortMode.entries.forEach { option ->
+                        DownloadsMenuOption(option.label, sortMode == option) {
+                            onSortModeChange(option)
+                            close()
+                        }
+                    }
+                    HorizontalDivider()
+                    DownloadsMenuOption("Ascending ↑", !descending) {
+                        onDescendingChange(false)
+                        close()
+                    }
+                    DownloadsMenuOption("Descending ↓", descending) {
+                        onDescendingChange(true)
+                        close()
+                    }
+                    if (downloadsViewIsActive(query, sortMode, descending, mediaFilter)) {
+                        HorizontalDivider()
+                        DropdownMenuItem(text = { Text("Reset view") }, onClick = { onClear(); close() })
+                    }
                 }
             }
             if (query.isNotBlank() || mediaFilter != DownloadsMediaFilter.ALL) {
@@ -205,6 +231,41 @@ internal fun DownloadsTools(
 }
 
 @Composable
+private fun DownloadsViewMenu(
+    label: String,
+    modifier: Modifier = Modifier,
+    content: @Composable (close: () -> Unit) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text(label, modifier = Modifier.weight(1f))
+            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            content { expanded = false }
+        }
+    }
+}
+
+@Composable
+private fun DownloadsMenuOption(label: String, isSelected: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        onClick = onClick,
+        modifier = Modifier.semantics { selected = isSelected },
+        trailingIcon = if (isSelected) {
+            { Icon(Icons.Default.Check, contentDescription = null) }
+        } else null,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 internal fun DownloadsSeriesRow(
     entry: DownloadedSeries,
     dim: Boolean,
@@ -215,65 +276,85 @@ internal fun DownloadsSeriesRow(
     enabled: Boolean = true,
     deleteEnabled: Boolean = enabled,
 ) {
+    val isAnime = entry.sourceId.isAnimeExtensionSourceId()
+    val unit = when {
+        isAnime && entry.chapters.size == 1 -> "episode"
+        isAnime -> "episodes"
+        entry.chapters.size == 1 -> "chapter"
+        else -> "chapters"
+    }
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 1.dp,
     ) {
-        ListItem(
-            leadingContent = {
-                CoverImage(
-                    cover = entry.cover.ifBlank { null },
-                    title = entry.title,
-                    modifier = Modifier
-                        .width(68.dp)
-                        .aspectRatio(0.7f)
-                        .alpha(if (dim) 0.4f else 1f),
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.weight(1f)
+                    .clickable(enabled = enabled, role = Role.Button, onClick = onOpen)
+                    .padding(start = 10.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                DownloadsThumbnail(
+                    entry = entry,
+                    allowPage = enabled && !isAnime,
+                    modifier = Modifier.width(56.dp).aspectRatio(0.7f).alpha(if (dim) 0.4f else 1f),
                 )
-            },
-            headlineContent = {
-                Text(
-                    entry.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.alpha(if (dim) 0.4f else 1f),
-                )
-            },
-            supportingContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val isAnime = entry.sourceId.isAnimeExtensionSourceId()
-                    val unit = when {
-                        isAnime && entry.chapters.size == 1 -> "episode"
-                        isAnime -> "episodes"
-                        entry.chapters.size == 1 -> "chapter"
-                        else -> "chapters"
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        entry.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.alpha(if (dim) 0.4f else 1f),
+                    )
                     Text(
                         "${entry.chapters.size} $unit · ${formatBytes(entry.sizeBytes)}",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    EntryBadges(downloaded = false, local = badgeLocal, unread = unread)
+                    if (badgeLocal || (unread != null && unread > 0)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (unread != null && unread > 0) DownloadLabel("$unread unread")
+                            if (badgeLocal) DownloadLabel("Local")
+                        }
+                    }
                 }
-            },
-            trailingContent = {
-                IconButton(onClick = onDelete, enabled = deleteEnabled) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Delete downloads",
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.clickable(enabled = enabled, onClick = onOpen),
-        )
+            }
+            DownloadsDeleteMenu(entry.title, "Delete downloads", onDelete, enabled = deleteEnabled)
+        }
+    }
+}
+
+@Composable
+internal fun DownloadsDeleteMenu(title: String, actionLabel: String, onDelete: () -> Unit, enabled: Boolean = true) {
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) { if (!enabled) expanded = false }
+    Box {
+        IconButton(onClick = { expanded = true }, enabled = enabled) {
+            Icon(Icons.Default.MoreVert, contentDescription = "Actions for $title")
+        }
+        DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(actionLabel, color = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    expanded = false
+                    if (enabled) onDelete()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadLabel(text: String) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(text, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
     }
 }
 
