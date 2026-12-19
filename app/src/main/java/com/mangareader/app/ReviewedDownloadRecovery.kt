@@ -270,6 +270,17 @@ internal fun previewReviewedDownloadWrite(state: RecoveryDiskState, rows: List<I
     RecoveryPreview(state, rows, planDownloadRecoveryPatch(state.index, rows.map(state.records::getValue)))
 
 internal class ReviewedDownloadRecovery(private val context: Context, val report: ReviewedDownloadReport) {
+    init {
+        if (BuildConfig.REHEARSAL) {
+            val row = report.approved.singleOrNull()
+            requireRecovery(report.excludedPaths.isEmpty() && row?.number == 1 &&
+                row.chapterId == REHEARSAL_CHAPTER_ID && row.sourceId == REHEARSAL_SOURCE_ID &&
+                row.seriesId == REHEARSAL_SERIES_ID && row.relativePath == REHEARSAL_RELATIVE_PATH &&
+                row.path == rehearsalChapterFolder(context).path,
+                "Yomu Rehearsal accepts only its synthetic row #1. Do not import a real report.")
+        }
+    }
+
     private val directory = recoveryJournalDirectory(context)
 
     fun preflight(checkpoint: () -> Unit): RecoveryDiskState = inspectReviewedRecoveryDisk(context, report, checkpoint)

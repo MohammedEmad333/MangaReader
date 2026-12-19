@@ -71,7 +71,7 @@ private fun recoveryDocument(action: String, mime: String) = Intent(action).appl
     if (action == Intent.ACTION_CREATE_DOCUMENT) putExtra(Intent.EXTRA_TITLE, "Yomu-download-index-backup-${System.currentTimeMillis()}.json")
 }
 
-private fun verifyRecoveryPage(row: ReviewedDownloadRow): Bitmap {
+internal fun verifyRecoveryPage(row: ReviewedDownloadRow): Bitmap {
     // This is not the standard reader: no progress, history, cache, network, or download retry.
     val folder = File(row.path)
     if (readChapterMarker(folder).second != row.chapterId || !inspectOfflineChapter(folder).isComplete) {
@@ -288,11 +288,15 @@ internal fun ReviewedDownloadRecoveryDialog(onClose: () -> Unit) {
                                 }) { Text("Open saved pilot page offline (read only)") }
                                 previewPage?.let {
                                     Image(it.asImageBitmap(), "Verified offline pilot page", Modifier.fillMaxWidth().heightIn(max = 200.dp))
-                                    Checkbox(verifiedPilot, { verifiedPilot = it }, enabled = !busy)
-                                    Text("I checked the saved page and have separate approval to proceed with the remaining rows.")
+                                    if (BuildConfig.REHEARSAL) {
+                                        Text("Synthetic page verified. Undo the pilot to finish the rehearsal.")
+                                    } else {
+                                        Checkbox(verifiedPilot, { verifiedPilot = it }, enabled = !busy)
+                                        Text("I checked the saved page and have separate approval to proceed with the remaining rows.")
+                                    }
                                 }
                             }
-                            if (pending == null && pilot != null) {
+                            if (pending == null && pilot != null && !(BuildConfig.REHEARSAL && pilotWasWritten)) {
                                 TextButton(enabled = approvalReady && (!pilotWasWritten || verifiedPilot), onClick = {
                                     val rows = if (pilotWasWritten) report.approved.map { it.number }.filterNot { it == pilot.number }
                                         else listOf(pilot.number)
@@ -334,7 +338,8 @@ internal fun ReviewedDownloadRecoveryDialog(onClose: () -> Unit) {
                                 !prior.undo && baseline.index.contentEquals(prior.before) && pilot?.number?.let { it in prior.numbers } == true)) {
                             TextButton(enabled = enabled, onClick = {
                                 runStep(stopOnFailure = true, work = { job -> recovery.markVerified(baseline) { job.ensureActive() } },
-                                    done = { message = "Verified. Close to resume ordinary refresh." })
+                                    done = { message = if (BuildConfig.REHEARSAL) "Rehearsal finished. Close this screen."
+                                        else "Verified. Close to resume ordinary refresh." })
                             }) { Text("Confirm end maintenance without applying more rows") }
                         }
                         if (prior != null && !prior.undo && prior.edits.isNotEmpty() && !baseline.index.contentEquals(prior.before)) {

@@ -77,7 +77,7 @@ internal object StorageLocation {
 
     /** The chosen folder, whether or not it currently works. Null means default. */
     fun chosen(context: Context): File? =
-        prefs(context).getString(KEY, null)
+        if (BuildConfig.REHEARSAL) null else prefs(context).getString(KEY, null)
             ?.takeIf { it.isNotBlank() }
             ?.let { File(it) }
 
@@ -93,6 +93,7 @@ internal object StorageLocation {
      */
     @Synchronized
     fun base(context: Context): File {
+        if (BuildConfig.REHEARSAL) return context.applicationContext.filesDir.canonicalFile
         val want = prefs(context).getString(KEY, null)
         val hit = cachedBase
         if (hit != null && cachedKey == want) return hit
@@ -105,6 +106,7 @@ internal object StorageLocation {
     /** Existing resolution only: a diagnostic scan never performs a write probe. */
     @Synchronized
     fun peekResolvedBase(context: Context): File? {
+        if (BuildConfig.REHEARSAL) return context.applicationContext.filesDir.canonicalFile
         val want = prefs(context).getString(KEY, null)
         return cachedBase?.takeIf { cachedKey == want }
             ?: context.applicationContext.filesDir.takeIf { want.isNullOrBlank() }
@@ -141,6 +143,7 @@ internal object StorageLocation {
 
     @Synchronized
     fun set(context: Context, dir: File) {
+        if (BuildConfig.REHEARSAL) return
         prefs(context).edit().putString(KEY, dir.absolutePath).apply()
         invalidate()
         DownloadIndex.invalidate()

@@ -2,6 +2,8 @@ package com.mangareader.app
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +64,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 internal enum class DownloadsSortMode(val label: String) {
@@ -240,6 +243,31 @@ internal fun DownloadsTab(
     var showReviewedRecovery by remember { mutableStateOf(false) }
     var repairMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    var rehearsalReport by remember { mutableStateOf<File?>(null) }
+    var rehearsalReportSha by remember { mutableStateOf<String?>(null) }
+    val saveRehearsalReport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val source = rehearsalReport
+        if (BuildConfig.REHEARSAL && uri != null && source != null && !recoveryDryRunBusy) scope.launch {
+            recoveryDryRunBusy = true
+            try {
+                rehearsalReportSha = withContext(Dispatchers.IO) {
+                    val bytes = source.readBytes()
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+                        ?: error("Could not save the rehearsal TXT")
+                    val readBack = context.contentResolver.openInputStream(uri)?.use { readRecoveryInput(it, bytes.size) }
+                    check(readBack != null && bytes.contentEquals(readBack))
+                    bytes.recoverySha256()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                repairMessage = "The rehearsal TXT could not be saved and checked. Generate it again."
+            } finally {
+                recoveryDryRunBusy = false
+            }
+        }
+    }
 
     val queued = DownloadQueue.items.size
     val failedCount = DownloadQueue.failed.size
@@ -488,6 +516,7 @@ internal fun DownloadsTab(
                 }
             },
             dryRunBusy = recoveryDryRunBusy,
+            rehearsalReportSha = rehearsalReportSha,
             onReviewedRecovery = {
                 storageAudit = null
                 showReviewedRecovery = true
@@ -502,7 +531,13 @@ internal fun DownloadsTab(
                         val file = withContext(Dispatchers.IO) {
                             writeDownloadRecoveryDryRunFile(context, report)
                         }
-                        shareDownloadRecoveryDryRunFile(context, file)
+                        if (BuildConfig.REHEARSAL) {
+                            rehearsalReport = file
+                            rehearsalReportSha = null
+                            saveRehearsalReport.launch("Yomu-Rehearsal-dry-run.txt")
+                        } else {
+                            shareDownloadRecoveryDryRunFile(context, file)
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {

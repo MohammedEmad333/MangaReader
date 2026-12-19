@@ -70,7 +70,7 @@ object DownloadQueue {
     var activeId by mutableStateOf<String?>(null)
         private set
 
-    var paused by mutableStateOf(false)
+    var paused by mutableStateOf(BuildConfig.REHEARSAL)
         private set
 
     /**
@@ -105,6 +105,7 @@ object DownloadQueue {
      */
     @Synchronized
     fun enqueue(context: Context, newItems: List<DownloadItem>): Int {
+        if (BuildConfig.REHEARSAL) return 0
         val added = eligibleNewDownloadItems(items, newItems) { chapterId ->
             Downloads.isComplete(context, chapterId)
         }
@@ -206,7 +207,7 @@ object DownloadQueue {
     }
 
     fun setPaused(context: Context, value: Boolean) {
-        if (paused == value) return
+        if (BuildConfig.REHEARSAL || paused == value) return
         paused = value
         save(context)
     }
@@ -349,7 +350,7 @@ object DownloadQueue {
         if (restored) return
         restored = true
         DownloadQueueStore.restore(context)?.let { snapshot ->
-            paused = snapshot.paused
+            paused = BuildConfig.REHEARSAL || snapshot.paused
             items = snapshot.items
             // Drop pause flags for chapters no longer in the restored queue.
             // This also repairs stale state saved by older app versions.
