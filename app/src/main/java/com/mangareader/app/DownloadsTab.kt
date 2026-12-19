@@ -237,7 +237,6 @@ internal fun DownloadsTab(
     var auditingStorage by remember { mutableStateOf(false) }
     var storageAudit by remember { mutableStateOf<DownloadStorageAudit?>(null) }
     var recoveryDryRunBusy by remember { mutableStateOf(false) }
-    var showReviewedRecovery by remember { mutableStateOf(false) }
     var repairMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -472,10 +471,6 @@ internal fun DownloadsTab(
         }
     }
 
-    if (showReviewedRecovery) {
-        ReviewedDownloadRecoveryDialog(onClose = { showReviewedRecovery = false })
-    }
-
     storageAudit?.let { audit ->
         DownloadStorageAuditDialog(
             audit = audit,
@@ -488,10 +483,6 @@ internal fun DownloadsTab(
                 }
             },
             dryRunBusy = recoveryDryRunBusy,
-            onReviewedRecovery = {
-                storageAudit = null
-                showReviewedRecovery = true
-            },
             onDryRunRecovery = {
                 if (!recoveryDryRunBusy) scope.launch {
                     recoveryDryRunBusy = true

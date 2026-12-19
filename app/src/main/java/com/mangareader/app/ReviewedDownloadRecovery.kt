@@ -45,6 +45,24 @@ internal fun settledRecoveryFile(file: File): ByteArray {
     return file.readBytes()
 }
 
+/** Fresh report for the dedicated entry. Use settled index bytes, never a storage write probe. */
+internal fun generateReviewedDownloadDryRun(context: Context, checkpoint: () -> Unit): DownloadRecoveryDryRunReport {
+    val app = context.applicationContext
+    val dir = recoveryFilesDir(app)
+    val indexFile = File(dir, DOWNLOAD_INDEX)
+    val pathFile = File(dir, PATH_INDEX)
+    val beforeIndex = settledRecoveryFile(indexFile)
+    val beforePaths = settledRecoveryFile(pathFile)
+    val audit = scanStoredDownloadStorage(app, reviewed = true, checkpoint = checkpoint)
+    requireRecovery(audit.indexReadable && audit.bindingsAvailable && !audit.selectedUnavailable &&
+        audit.folders.none { it.kind == DownloadAuditKind.UNREADABLE },
+        "The saved indexes or storage could not be fully read. No recovery was applied.")
+    val report = buildDownloadRecoveryDryRun(app, audit)
+    requireRecovery(settledRecoveryFile(indexFile).contentEquals(beforeIndex) &&
+        settledRecoveryFile(pathFile).contentEquals(beforePaths), "An index changed while generating the report.")
+    return report
+}
+
 internal data class RecoveryDiskState(
     val index: ByteArray,
     val paths: ByteArray,
@@ -250,11 +268,14 @@ private fun recoveryFolderDigest(folder: File, checkpoint: () -> Unit): String {
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
+internal fun reviewedRecoveryQueueIsIdle(paused: Boolean, activeId: String?, hasWaitingItems: Boolean): Boolean =
+    activeId == null && (paused || !hasWaitingItems)
+
 private fun recoveryCanWrite(context: Context, bytes: Long) {
     val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     requireRecovery(battery != null && battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
         "Plug the device in before writing recovery data.")
-    requireRecovery(DownloadQueue.paused && DownloadQueue.activeId == null,
+    requireRecovery(reviewedRecoveryQueueIsIdle(DownloadQueue.paused, DownloadQueue.activeId, DownloadQueue.items.isNotEmpty()),
         "Pause the download queue and wait for the active download to finish stopping.")
     requireRecovery(StatFs(context.filesDir.path).availableBytes >= bytes * 8 + 16L * 1024 * 1024,
         "There is not enough free internal storage for the backup, journal and atomic index write.")
