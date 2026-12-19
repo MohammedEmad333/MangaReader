@@ -30,6 +30,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: true
+      - name: Create a temporary rehearsal debug key
+        run: |
+          key="$RUNNER_TEMP/yomu-rehearsal-debug.keystore"
+          keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$key" -storepass android -keypass android \
+            -alias androiddebugkey -dname 'CN=Android Debug, O=Android, C=US' -keyalg RSA -validity 3650
+          echo "YOMU_REHEARSAL_KEYSTORE=$key" >> "$GITHUB_ENV"
       - name: Build the isolated app and instrumentation APK
         run: ./gradlew -PyomuRehearsalTests=true :app:assembleRehearsal :app:assembleRehearsalAndroidTest --build-cache
       - name: Verify package, label, permissions and debug signer
@@ -66,7 +72,7 @@ jobs:
               }
           }
           JAVA
-          java -cp "$SDK_TOOLS/lib/apksigner.jar" "$RUNNER_TEMP/VerifyRehearsalSigning.java" "$APK" "$HOME/.android/debug.keystore" | tee apk-signing.txt
+          java -cp "$SDK_TOOLS/lib/apksigner.jar" "$RUNNER_TEMP/VerifyRehearsalSigning.java" "$APK" "$YOMU_REHEARSAL_KEYSTORE" | tee apk-signing.txt
           sha256sum "$APK" | tee apk-sha256.txt
       - name: Enable KVM acceleration
         run: sudo chmod 666 /dev/kvm
