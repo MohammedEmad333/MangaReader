@@ -42,14 +42,31 @@ jobs:
           grep -qx "application-label:'Yomu Rehearsal'" app-badging.txt
           "$SDK_TOOLS/aapt" dump permissions "$APK" > app-permissions.txt
           if grep -E "android.permission.(INTERNET|MANAGE_EXTERNAL_STORAGE|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_|REQUEST_INSTALL_PACKAGES|REQUEST_DELETE_PACKAGES)" app-permissions.txt; then exit 1; fi
-          "$SDK_TOOLS/apksigner" verify --verbose --print-certs "$APK" | tee apk-signing.txt
-          expected="$(keytool -exportcert -alias androiddebugkey -keystore "$HOME/.android/debug.keystore" -storepass android | sha256sum | cut -d' ' -f1)"
-          grep -Fxq 'Number of signers: 1' apk-signing.txt
-          actual="$(awk '/certificate SHA-256 digest: / {print $NF}' apk-signing.txt | sort -u)"
-          if [ "$actual" != "$expected" ]; then
-            echo 'APK signer digest does not match the CI debug keystore' >&2
-            exit 1
-          fi
+          cat > "$RUNNER_TEMP/VerifyRehearsalSigning.java" <<'JAVA'
+          import com.android.apksig.ApkVerifier;
+          import java.io.File;
+          import java.security.KeyStore;
+          import java.security.MessageDigest;
+          import java.util.HexFormat;
+
+          class VerifyRehearsalSigning {
+              public static void main(String[] args) throws Exception {
+                  var verified = new ApkVerifier.Builder(new File(args[0])).build().verify();
+                  if (!verified.isVerified() || verified.getSignerCertificates().size() != 1) {
+                      throw new IllegalStateException("Expected a verified APK with exactly one signer: " + verified.getAllErrors());
+                  }
+                  var keyStore = KeyStore.getInstance(new File(args[1]), "android".toCharArray());
+                  var expected = keyStore.getCertificate("androiddebugkey");
+                  var actual = verified.getSignerCertificates().get(0);
+                  if (expected == null || !MessageDigest.isEqual(expected.getEncoded(), actual.getEncoded())) {
+                      throw new IllegalStateException("APK signer does not match the CI debug certificate");
+                  }
+                  System.out.println("Verified single APK signer: " + actual.getSubjectX500Principal());
+                  System.out.println("Certificate SHA-256: " + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(actual.getEncoded())));
+              }
+          }
+          JAVA
+          java -cp "$SDK_TOOLS/lib/apksigner.jar" "$RUNNER_TEMP/VerifyRehearsalSigning.java" "$APK" "$HOME/.android/debug.keystore" | tee apk-signing.txt
           sha256sum "$APK" | tee apk-sha256.txt
       - name: Enable KVM acceleration
         run: sudo chmod 666 /dev/kvm
