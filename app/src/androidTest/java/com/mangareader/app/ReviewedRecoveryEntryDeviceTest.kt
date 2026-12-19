@@ -92,6 +92,12 @@ class ReviewedRecoveryEntryDeviceTest {
                 compose.onAllNodesWithText(summary).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText("Save fresh dry-run TXT").assertIsEnabled()
+            val screenshot = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            try {
+                File(context.cacheDir, "reviewed-recovery-entry.png").outputStream().use {
+                    check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally { screenshot.recycle() }
             assertArrayEquals(baselineIndex, index.readBytes())
             assertArrayEquals(baselinePaths, paths.readBytes())
             assertArrayEquals(baselinePage, page.readBytes())
