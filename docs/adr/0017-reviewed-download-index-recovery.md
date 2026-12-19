@@ -1,6 +1,6 @@
 # 0017. Apply reviewed download links in stages
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-19
 
 ## Context
