@@ -44,7 +44,12 @@ jobs:
           if grep -E "android.permission.(INTERNET|MANAGE_EXTERNAL_STORAGE|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_|REQUEST_INSTALL_PACKAGES|REQUEST_DELETE_PACKAGES)" app-permissions.txt; then exit 1; fi
           "$SDK_TOOLS/apksigner" verify --verbose --print-certs "$APK" | tee apk-signing.txt
           expected="$(keytool -exportcert -alias androiddebugkey -keystore "$HOME/.android/debug.keystore" -storepass android | sha256sum | cut -d' ' -f1)"
-          grep -Fxq "Signer #1 certificate SHA-256 digest: $expected" apk-signing.txt
+          grep -Fxq 'Number of signers: 1' apk-signing.txt
+          actual="$(awk '/certificate SHA-256 digest: / {print $NF}' apk-signing.txt | sort -u)"
+          if [ "$actual" != "$expected" ]; then
+            echo 'APK signer digest does not match the CI debug keystore' >&2
+            exit 1
+          fi
           sha256sum "$APK" | tee apk-sha256.txt
       - name: Enable KVM acceleration
         run: sudo chmod 666 /dev/kvm
