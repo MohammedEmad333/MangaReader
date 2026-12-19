@@ -83,16 +83,26 @@ internal object DownloadIndexStorage {
                 },
             )
         }
-        val atomic = AtomicFile(file(context))
+        writeAtomic(file(context), arr.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    // The reviewed writer uses the same monitor and AtomicFile writer as queue updates.
+    // Do not openRead() here: it can rename/delete AtomicFile sidecars during preview.
+    @Synchronized
+    fun reviewedTransaction(context: Context, operation: (File) -> Unit) = operation(file(context))
+
+    fun writeAtomic(target: File, bytes: ByteArray) {
+        val atomic = AtomicFile(target)
         val output = atomic.startWrite()
         try {
-            output.write(arr.toString().toByteArray(Charsets.UTF_8))
+            output.write(bytes)
             atomic.finishWrite(output)
         } catch (error: Exception) {
             atomic.failWrite(output)
             throw error
         }
     }
+
 }
 
 /** Recovery adds evidence; an unreadable or missing folder is not a deletion. */

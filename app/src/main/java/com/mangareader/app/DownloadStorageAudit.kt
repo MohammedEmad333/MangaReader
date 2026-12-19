@@ -222,8 +222,8 @@ internal fun scanStoredDownloadStorage(
     val app = context.applicationContext
     // A corrupt identity index must not prevent an independent physical audit.
     // Do not replace it, treat it as empty, or report a fabricated unmatched count.
-    val index = runCatching { DownloadIndexStorage.readForRecovery(app) }
-    val records = index.getOrNull().orEmpty().filter {
+    val (indexReadable, index) = readDownloadIndexReadOnly(app)
+    val records = index.filter {
         it.chapterId.isNotBlank() && it.sourceId.isNotBlank() && it.seriesId.isNotBlank()
     }
     val selected = StorageLocation.chosen(app)
@@ -253,7 +253,7 @@ internal fun scanStoredDownloadStorage(
         modern.map { DownloadAuditRoot(it) } + legacy.map { DownloadAuditRoot(it, legacy = true) },
         bindings,
         selectedUnavailable = selectedBase != null && active != selectedBase,
-        indexReadable = index.isSuccess,
+        indexReadable = indexReadable,
         bindingsAvailable = available,
         checkpoint = checkpoint,
     )
