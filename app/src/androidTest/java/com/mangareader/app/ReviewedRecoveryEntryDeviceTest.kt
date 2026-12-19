@@ -2,6 +2,7 @@ package com.mangareader.app
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.ParcelFileDescriptor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -92,12 +93,11 @@ class ReviewedRecoveryEntryDeviceTest {
                 compose.onAllNodesWithText(summary).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText("Save fresh dry-run TXT").assertIsEnabled()
-            val screenshot = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
-            try {
-                File(context.cacheDir, "reviewed-recovery-entry.png").outputStream().use {
-                    check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
-                }
-            } finally { screenshot.recycle() }
+            // Shell-owned output outlives the test app's Gradle-managed uninstall.
+            val capture = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
+                "screencap -p /data/local/tmp/yomu-reviewed-recovery-entry.png",
+            )
+            ParcelFileDescriptor.AutoCloseInputStream(capture).use { it.readBytes() }
             assertArrayEquals(baselineIndex, index.readBytes())
             assertArrayEquals(baselinePaths, paths.readBytes())
             assertArrayEquals(baselinePage, page.readBytes())
