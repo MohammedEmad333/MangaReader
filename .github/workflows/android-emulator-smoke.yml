@@ -115,6 +115,9 @@ jobs:
           script: |
             YOMU_SMOKE_APK=app/build/outputs/apk/deviceTest/app-deviceTest.apk bash scripts/android_emulator_launch.sh
             ./gradlew :app:connectedDeviceTestAndroidTest --build-cache
+            # The real More entry is opened by the instrumentation test on its synthetic fixture.
+            adb exec-out run-as com.mangareader.app cat cache/reviewed-recovery-entry.png > smoke-results/reviewed-recovery-entry.png
+            test -s smoke-results/reviewed-recovery-entry.png
 
       - name: Upload Android instrumentation reports
         if: always()
@@ -127,12 +130,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Upload Updates screen capture
+      - name: Upload Updates and reviewed recovery screen captures
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: updates-screen-capture-api${{ matrix.api-level }}
-          path: smoke-results/updates-screen.png
+          path: |
+            smoke-results/updates-screen.png
+            smoke-results/reviewed-recovery-entry.png
           if-no-files-found: error
           retention-days: 7
 
