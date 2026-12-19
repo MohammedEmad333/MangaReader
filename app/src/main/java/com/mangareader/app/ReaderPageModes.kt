@@ -8,20 +8,32 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -42,58 +54,109 @@ internal fun ReaderLongStripPages(
     pageGap: Dp,
     onRetryPage: (Int) -> Unit,
 ) {
-    LazyColumn(
-        state = listState,
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(pageGap),
-    ) {
-        item(
-            key = "reader:previous",
-            contentType = "transition",
-        ) {
-            ChapterTransitionRow(
-                topLabel = if (hasPrev) "Previous" else null,
-                topName = if (hasPrev) chapters.getOrNull(chapterIndex - 1)?.name else null,
-                bottomLabel = "Current",
-                bottomName = chapterName,
-                fallback = "There's no previous chapter",
-                textColor = textColor,
-                onClick = if (hasPrev) onPrev else null,
-            )
+    val currentPages by rememberUpdatedState(pages)
+    var retryGenerations by remember(chapterIndex) { mutableStateOf(emptyMap<Int, Int>()) }
+    var slots by remember(chapterIndex) { mutableStateOf(emptyList<ReaderStripPageSlot?>()) }
+    BoxWithConstraints(modifier) {
+        val density = LocalDensity.current
+        val widthPx = constraints.maxWidth
+        val minHeightPx = with(density) { 240.dp.roundToPx() }
+        val fallbackHeightPx = constraints.maxHeight.coerceAtLeast(minHeightPx)
+        fun heightPx(slot: ReaderStripPageSlot?): Int {
+            val height = slot?.bounds?.heightAtWidth(widthPx)?.coerceAtLeast(minHeightPx)
+                ?: fallbackHeightPx
+            // A malformed header can declare far more pixels than a Compose
+            // constraint can pack. Fit the complete image into the capped row.
+            return Constraints.fitPrioritizingWidth(widthPx, widthPx, height, height).maxHeight
         }
 
-        itemsIndexed(
-            pages,
-            key = { index, _ -> "reader:page:$index" },
-            contentType = { _, _ -> "page" },
-        ) { index, file ->
-            ReaderPage(
-                file = file,
-                index = index,
-                stillLoading = stillLoading,
-                colorFilter = colorFilter,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 240.dp),
-                contentScale = ContentScale.FillWidth,
-                textColor = textColor,
-                onRetry = { onRetryPage(index) },
-            )
+        LaunchedEffect(chapterIndex, listState, widthPx, minHeightPx, fallbackHeightPx) {
+            var inspected = slots
+            // Observe streaming updates without cancelling an in-flight scan on
+            // every arriving page. Keep dimensions outside the lazy items.
+            snapshotFlow { currentPages to retryGenerations }.collect { (files, retries) ->
+                inspected = withContext(Dispatchers.IO) {
+                    readerStripPageSlots(files, retries, inspected)
+                }
+                // Don't cancel a drag/fling to publish new geometry. A settled
+                // resize of the anchor row keeps the same relative page offset.
+                snapshotFlow { listState.isScrollInProgress }.first { !it }
+                val firstVisibleItem = listState.firstVisibleItemIndex
+                val firstPage = firstVisibleItem - 1 // one preceding chapter-transition row
+                val firstRow = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstVisibleItem }
+                val oldHeight = firstRow?.size
+                val nextSlot = inspected.getOrNull(firstPage)?.takeIf {
+                    it.revision.file == currentPages.getOrNull(firstPage)
+                }
+                val newHeight = heightPx(nextSlot)
+                if (firstPage in currentPages.indices && oldHeight != null && oldHeight != newHeight) {
+                    val offset = readerStripResizedOffset(listState.firstVisibleItemScrollOffset, oldHeight, newHeight)
+                    if (offset != listState.firstVisibleItemScrollOffset) {
+                        listState.requestScrollToItem(firstVisibleItem, offset)
+                    }
+                }
+                slots = inspected
+            }
         }
 
-        item(
-            key = "reader:next",
-            contentType = "transition",
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(pageGap),
         ) {
-            ChapterTransitionRow(
-                topLabel = "Finished",
-                topName = chapterName,
-                bottomLabel = if (hasNext) "Next" else null,
-                bottomName = if (hasNext) chapters.getOrNull(chapterIndex + 1)?.name else null,
-                fallback = "There's no next chapter",
-                textColor = textColor,
-                onClick = if (hasNext) onNext else null,
-            )
+            item(
+                key = "reader:previous",
+                contentType = "transition",
+            ) {
+                ChapterTransitionRow(
+                    topLabel = if (hasPrev) "Previous" else null,
+                    topName = if (hasPrev) chapters.getOrNull(chapterIndex - 1)?.name else null,
+                    bottomLabel = "Current",
+                    bottomName = chapterName,
+                    fallback = "There's no previous chapter",
+                    textColor = textColor,
+                    onClick = if (hasPrev) onPrev else null,
+                )
+            }
+
+            itemsIndexed(
+                pages,
+                key = { index, _ -> "reader:page:$index" },
+                contentType = { _, _ -> "page" },
+            ) { index, file ->
+                val generation = retryGenerations[index] ?: 0
+                val slot = slots.getOrNull(index)?.takeIf { it.revision.file == file }
+                val waitingForBounds = file != null && slot == null
+                val slotHeight = heightPx(slot)
+                ReaderPage(
+                    file = file.takeUnless { waitingForBounds },
+                    index = index,
+                    stillLoading = stillLoading || waitingForBounds,
+                    colorFilter = colorFilter,
+                    modifier = Modifier.fillMaxWidth().height(with(density) { slotHeight.toDp() }),
+                    contentScale = ContentScale.Fit,
+                    textColor = textColor,
+                    onRetry = {
+                        retryGenerations = retryGenerations + (index to (generation + 1))
+                        onRetryPage(index)
+                    },
+                )
+            }
+
+            item(
+                key = "reader:next",
+                contentType = "transition",
+            ) {
+                ChapterTransitionRow(
+                    topLabel = "Finished",
+                    topName = chapterName,
+                    bottomLabel = if (hasNext) "Next" else null,
+                    bottomName = if (hasNext) chapters.getOrNull(chapterIndex + 1)?.name else null,
+                    fallback = "There's no next chapter",
+                    textColor = textColor,
+                    onClick = if (hasNext) onNext else null,
+                )
+            }
         }
     }
 }

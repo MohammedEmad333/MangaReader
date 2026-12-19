@@ -275,7 +275,7 @@ internal fun ReaderPage(
                 AsyncImage(
                     model = imageModel,
                     contentDescription = null,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
+                    modifier = Modifier.fillMaxSize(),
                     contentScale = contentScale,
                     colorFilter = colorFilter,
                     onError = { renderFailed = true },
