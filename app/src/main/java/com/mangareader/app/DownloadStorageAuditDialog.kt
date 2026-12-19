@@ -30,6 +30,7 @@ internal fun DownloadStorageAuditDialog(
     onDryRunRecovery: () -> Unit,
     onReviewedRecovery: () -> Unit,
     dryRunBusy: Boolean = false,
+    rehearsalReportSha: String? = null,
 ) {
     val clipboard = LocalClipboardManager.current
     var copied by remember(audit) { mutableStateOf(false) }
@@ -100,10 +101,17 @@ internal fun DownloadStorageAuditDialog(
                 TextButton(enabled = !dryRunBusy, onClick = onDryRunRecovery) {
                     Text(if (dryRunBusy) "Generating report…" else "Generate recovery dry-run TXT")
                 }
+                if (BuildConfig.REHEARSAL && rehearsalReportSha != null) {
+                    TextButton(onClick = { clipboard.setText(AnnotatedString(rehearsalReportSha)) }) {
+                        Text("Copy saved rehearsal TXT SHA-256")
+                    }
+                }
                 TextButton(enabled = audit.indexReadable && !dryRunBusy, onClick = onReviewedRecovery) {
                     Text("Import reviewed recovery report")
                 }
-                TextButton(enabled = audit.indexReadable, onClick = onRecover) { Text("Rescan identities") }
+                if (!BuildConfig.REHEARSAL) {
+                    TextButton(enabled = audit.indexReadable, onClick = onRecover) { Text("Rescan identities") }
+                }
             }
         },
         dismissButton = {

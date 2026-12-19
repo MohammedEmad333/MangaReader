@@ -6,6 +6,7 @@ plugins {
 
 val releaseKeystoreFile = rootProject.file("release.keystore")
 val releaseKeystorePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD").orEmpty()
+val rehearsalKeystore = providers.environmentVariable("YOMU_REHEARSAL_KEYSTORE").orNull
 
 android {
     namespace = "com.mangareader.app"
@@ -24,7 +25,7 @@ android {
 
     // Instrumentation uses a non-minified variant so Compose test hooks remain
     // available. Published debug keeps its normal R8 settings.
-    testBuildType = "deviceTest"
+    testBuildType = if (providers.gradleProperty("yomuRehearsalTests").orNull == "true") "rehearsal" else "deviceTest"
 
     defaultConfig {
         applicationId = "com.mangareader.app"
@@ -41,9 +42,16 @@ android {
         // a 403 from a missing cover). Separate from BuildConfig.DEBUG so the
         // non-debuggable preview build keeps them; off only in release.
         buildConfigField("boolean", "DIAGNOSTICS", "false")
+        buildConfigField("boolean", "REHEARSAL", "false")
     }
 
     signingConfigs {
+        if (rehearsalKeystore != null) create("rehearsalCiDebug") {
+            storeFile = file(rehearsalKeystore)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         // The key itself is never committed. CI reconstructs release.keystore
         // from GitHub Secrets. The same stable key can sign the published debug
         // APK so Android accepts future CI builds as in-place updates.
@@ -195,6 +203,14 @@ android {
             isMinifyEnabled = false
             matchingFallbacks += listOf("debug")
             signingConfig = signingConfigs.getByName("debug")
+        }
+        create("rehearsal") {
+            initWith(getByName("deviceTest"))
+            applicationIdSuffix = ".rehearsal"
+            versionNameSuffix = "-rehearsal"
+            buildConfigField("boolean", "REHEARSAL", "true")
+            matchingFallbacks += listOf("debug")
+            signingConfig = signingConfigs.getByName(if (rehearsalKeystore == null) "debug" else "rehearsalCiDebug")
         }
     }
 

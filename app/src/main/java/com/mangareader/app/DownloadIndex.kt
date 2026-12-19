@@ -198,6 +198,7 @@ object DownloadIndex {
         checkCurrent(appContext, expectedRevision, storage)
         // Other entry points (e.g. a cached chapter list) may also request reconciliation.
         if (reviewedRecovery || reviewedRecoveryHasPendingJournal(appContext)) return emptyList()
+        if (BuildConfig.REHEARSAL) return listIndexed(appContext, scan)
         // Reconciliation clears lookup caches without declaring a new external
         // mutation. User/worker mutations increment the revision separately.
         Downloads.invalidateCompletion(invalidateIndex = false)
@@ -291,6 +292,7 @@ object DownloadIndex {
 
     /** Clears the stamp, so the next [list] scans again. For a moved tree. */
     fun forgetRecovery(context: Context) {
+        if (BuildConfig.REHEARSAL) return
         invalidate()
         DownloadIndexBuilder.clearRecovery(context)
         invalidate()

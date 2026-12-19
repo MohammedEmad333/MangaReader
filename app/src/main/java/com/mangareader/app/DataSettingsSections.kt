@@ -115,7 +115,7 @@ internal fun DataBackupSettingsSection(
                 Text("Create backup")
             }
             OutlinedButton(
-                enabled = !busy,
+                enabled = !busy && !BuildConfig.REHEARSAL,
                 onClick = onRestoreBackup,
                 modifier = Modifier.weight(1f),
             ) {
