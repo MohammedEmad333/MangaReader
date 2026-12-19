@@ -12,6 +12,7 @@ Anime episodes use the built-in Media3 player with stream selection, subtitles, 
 - `source-api/` — compatibility layer used by supported Tachiyomi/Mihon manga and Aniyomi anime source extensions
 - `.github/workflows/build.yml` — CI build, unit tests, APK artifacts, and the rolling `latest` prerelease
 - `docs/ARCHITECTURE.md` — current module boundaries, compatibility constraints, and maintenance guidance
+- `docs/PROJECT_HANDOFF.md` — current verified project state, open work, CI/artifact status, and continuation instructions
 - `docs/RELEASE_SIGNING.md` — secret-backed release signing migration
 - `CONTRIBUTING.md` — validation rules and contribution guidance
 - `docs/REPOSITORY_MAINTENANCE.md` — PR/CI policy, historical-branch recovery, and branch cleanup

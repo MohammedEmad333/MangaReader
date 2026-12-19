@@ -23,6 +23,7 @@ internal fun ReaderRoute(
     chapterIndex: Int,
     onOpenChapter: (Int) -> Unit,
     onRetryPage: (Int) -> Unit,
+    onPreloadNext: () -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -46,6 +47,21 @@ internal fun ReaderRoute(
                 }
                 if (complete) ReadState.setRead(context, chapterKey, true)
             }
+        }
+
+        // Near the end of a fully streamed chapter, start on the next one so
+        // turning the chapter doesn't begin with a page-list request. Only
+        // when every page of this one is a usable image: a finished stream
+        // can still hold failed slots, and those come first. Re-checked when
+        // the slots change (a retried page arriving), on IO, never per frame;
+        // the session ignores a call that arrives after it has moved on.
+        val preloadDue = shouldPreloadNextChapter(
+            observedPage, total, stillLoading, hasNext = chapterIndex < chapters.size - 1
+        )
+        LaunchedEffect(preloadDue, pages) {
+            if (!preloadDue) return@LaunchedEffect
+            val ready = withContext(Dispatchers.IO) { isChapterReadyForPreload(pages) }
+            if (ready) onPreloadNext()
         }
 
         ReaderScreen(

@@ -274,6 +274,10 @@ class TachiyomiSourceAdapter(
         pageLoader.loadPages(chapter)
     }
 
+    override suspend fun preloadChapter(chapter: Chapter) = onSourceThread {
+        pageLoader.preloadLeadingPages(chapter, PRELOAD_PAGE_COUNT)
+    }
+
     private companion object {
         const val TAG = "TachiyomiSourceAdapter"
     }

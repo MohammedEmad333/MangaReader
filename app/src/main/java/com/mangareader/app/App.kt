@@ -76,6 +76,9 @@ class App : Application(), ImageLoaderFactory {
         thread(name = "anime-download-reconcile", isDaemon = true) {
             AnimeDirectDownloadReconciler.reconcileAll(this)
         }
+        // Bound the online page cache: schedules the first prune on the cache's
+        // own background thread and keeps pruning as reader leases are released.
+        ReaderPageCache.init(this)
     }
 
     /**
