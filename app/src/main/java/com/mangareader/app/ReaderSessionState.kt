@@ -143,10 +143,8 @@ internal class ReaderSessionState {
             } catch (error: Throwable) {
                 if (token == loadSequence) {
                     onError(
-                        sourceFailureMessage(
-                            error,
-                            "Could not open this chapter"
-                        )
+                        if (error is SavedChapterOpenException) error.message.orEmpty()
+                        else sourceFailureMessage(error, "Could not open this chapter")
                     )
                     // Preserve successfully streamed pages on a network failure.
                     // The reader can still display them while reporting the error.

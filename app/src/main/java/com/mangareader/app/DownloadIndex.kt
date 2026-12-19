@@ -52,6 +52,8 @@ object DownloadIndex {
     private val reconcileLock = Any()
     @Volatile private var reviewedRecovery = false
 
+    internal fun reviewedRecoveryInProgress(): Boolean = reviewedRecovery
+
     internal fun beginReviewedRecovery() = synchronized(reconcileLock) {
         check(!reviewedRecovery) { "Reviewed recovery is already open." }
         reviewedRecovery = true

@@ -1,0 +1,218 @@
+package com.mangareader.app
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.ParcelFileDescriptor
+import android.provider.Settings
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SavedDownloadsReaderDeviceTest {
+    @get:Rule val compose = createComposeRule()
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun cachedRowOpensRealReaderWhileBothScanLocksAreHeld() = withFixture { fixture ->
+        if (InstrumentationRegistry.getArguments().getString("requireDownloadsAirplaneMode") == "true") {
+            val app = instrumentation.targetContext
+            assertEquals(1, Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON))
+            assertEquals(0, Settings.Global.getInt(app.contentResolver, "wifi_on", 0))
+        }
+        val scanning = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val state = YomuStateBundle(StartupUiSnapshot(
+            configs = emptyList(), history = emptyList(), searchPinnedOnly = false,
+            searchHasResultsOnly = false, searchMediaFilter = "", recentSearches = emptyList(),
+            libraryCategory = null, releaseNotes = emptyList(),
+        ))
+        // Block on the same monitors as a refresh in its path-index rebuild phase.
+        val scan = thread(isDaemon = true, name = "blocked-downloads-refresh") {
+            DownloadIndex.withOrdinaryDownloadRefresh(fixture.context) {
+                synchronized(DownloadPaths) {
+                    scanning.countDown()
+                    release.await(40, TimeUnit.SECONDS)
+                }
+            }
+        }
+        try {
+            assertTrue("refresh did not take locks", scanning.await(5, TimeUnit.SECONDS))
+            compose.setContent {
+                MaterialTheme(colorScheme = yomuColorScheme(), typography = YomuTypography, shapes = YomuShapes) {
+                    val scope = rememberCoroutineScope()
+                    val actions = remember(scope) { AppActionController(fixture.context, scope, state) }
+                    val ui = rememberRootUiBindings(fixture.context, null, emptyList())
+                    val root = RootRouteContext(fixture.context, scope, state, actions, ui)
+                    if (RootTransientRoute(root) == TransientRouteResult.NONE) {
+                        if (state.series.active != null) RootSeriesRoute(root) else DownloadsSeriesRow(
+                            entry = fixture.entry, dim = false, badgeLocal = false, unread = null,
+                            enabled = downloadRowCanOpen(fixture.entry.sourceId, previousSnapshot = true),
+                            allowPagePreview = false, deleteEnabled = false,
+                            onOpen = { actions.openFromDownloads(fixture.entry) },
+                            onDelete = { fail("Cached deletion must not be possible") },
+                        )
+                    }
+                }
+            }
+            compose.onNodeWithText(fixture.entry.title).performClick()
+            compose.onNodeWithText("Chapter 1").assertIsDisplayed()
+            capture("saved-chapters")
+            compose.onNodeWithText("Chapter 2").performClick()
+            compose.waitUntil(5_000) { compose.runOnIdle { state.app.error == SAVED_CHAPTER_MISSING } }
+            compose.onNodeWithText(SAVED_CHAPTER_MISSING).assertIsDisplayed()
+            compose.runOnIdle { assertNull(state.reader.chapterIndex) }
+            compose.onNodeWithText("Chapter 3").performClick()
+            compose.waitUntil(5_000) { compose.runOnIdle { state.app.error == SAVED_CHAPTER_DAMAGED } }
+            compose.onNodeWithText(SAVED_CHAPTER_DAMAGED).assertIsDisplayed()
+            compose.runOnIdle { assertNull(state.reader.chapterIndex) }
+            capture("saved-chapter-error")
+            compose.onNodeWithText("Chapter 1").performClick()
+            compose.waitUntil(10_000) { compose.runOnIdle { state.reader.pages.size == 1 && !state.reader.loading } }
+            // The first page must actually be painted, not merely published to the session.
+            compose.waitUntil(10_000) { readerPagePainted() }
+            capture("saved-chapter-reader")
+            assertTrue("reader waited for the scan to exit", scan.isAlive)
+            assertEquals(1L, release.count)
+            compose.runOnIdle {
+                assertEquals(fixture.goodPage.canonicalFile, state.reader.pages.single())
+                assertNull(state.app.error)
+            }
+        } finally {
+            release.countDown()
+            scan.join(5_000)
+        }
+    }
+
+    @Test fun rejectsChangedStorageAmbiguousOwnerAndDistinctCopies() = withFixture { fixture ->
+        fun verifyFailure() {
+            val source = SavedDownloadsSource(fixture.context, fixture.entry)
+            try {
+                runBlocking { source.loadPages(source.chapters.first()) }
+                fail("Unexpectedly opened an ambiguous chapter")
+            } catch (_: SavedChapterOpenException) {
+                // No reader file list or online fallback.
+            }
+        }
+        fixture.writeIndex(extraOwner = true)
+        verifyFailure()
+        fixture.writeIndex(extraOwner = false)
+        val extra = File(fixture.context.filesDir, "${StorageLocation.CHAPTERS}/${offlineKey(fixture.goodId)}")
+        assertTrue(extra.mkdirs())
+        verifyFailure()
+        assertTrue(extra.delete())
+        val storage = DownloadStorageKey.current(fixture.context)
+        try {
+            readSavedChapter(fixture.context, fixture.entry.sourceId, fixture.entry.seriesId,
+                fixture.goodId, storage.copy(path = "not-the-configured-root"))
+            fail("Unexpectedly opened from a changed storage configuration")
+        } catch (_: SavedChapterOpenException) {
+            assertTrue(fixture.goodPage.isFile)
+        }
+        assertFalse(downloadRowCanOpen("aniyomi:offline-test", previousSnapshot = true))
+    }
+
+    private fun readerPagePainted(): Boolean {
+        val pixels = instrumentation.uiAutomation.takeScreenshot() ?: return false
+        return try {
+            val sampleXs = (2..8).map { it * pixels.width / 10 }
+            val sampleYs = (3..7).map { it * pixels.height / 10 }
+            sampleXs.sumOf { x -> sampleYs.count { y -> pixels.getPixel(x, y) == PAGE_COLOR } } >= 8
+        } finally {
+            pixels.recycle()
+        }
+    }
+
+    private fun capture(name: String) {
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(
+            "screencap -p /data/local/tmp/yomu-downloads-$name.png",
+        )).use { it.readBytes() }
+    }
+
+    private fun withFixture(block: (Fixture) -> Unit) {
+        val app = instrumentation.targetContext
+        val root = kotlin.io.path.createTempDirectory(app.cacheDir.toPath(), "saved-downloads-reader-").toFile()
+        try {
+            block(Fixture(app, root))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private class Fixture(app: Context, root: File) {
+        val context: Context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = root
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences("saved-downloads-reader-fixture-$name", mode)
+        }
+        private val suffix = root.name
+        val goodId = "$suffix-good"
+        private val missingId = "$suffix-gone"
+        private val damagedId = "$suffix-damaged"
+        val entry = DownloadedSeries("non-installed-$suffix", "$suffix-series", "Saved manga", "", listOf(
+            DownloadedChapter(goodId, "Chapter 1"), DownloadedChapter(missingId, "Chapter 2"),
+            DownloadedChapter(damagedId, "Chapter 3"),
+        ), 100L)
+        private val goodPath = "Source/Series/Good"
+        private val damagedPath = "Source/Series/Damaged"
+        val goodPage: File
+
+        init {
+            writeIndex(extraOwner = false)
+            File(root, "download_paths.json").writeText(JSONObject().put("chapters", JSONObject()
+                .put(goodId, goodPath).put(missingId, "Source/Series/Missing").put(damagedId, damagedPath)).toString())
+            goodPage = chapterDirectory(goodPath, goodId).resolve("0000.png")
+            val bitmap = Bitmap.createBitmap(120, 170, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(PAGE_COLOR)
+                goodPage.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                bitmap.recycle()
+            }
+            chapterDirectory(damagedPath, damagedId).resolve("0000.png").writeText("<html>invalid</html>")
+        }
+
+        fun writeIndex(extraOwner: Boolean) {
+            val records = JSONArray()
+            for (chapter in entry.chapters) {
+                records.put(JSONObject().put("chapterId", chapter.chapterId)
+                    .put("sourceId", entry.sourceId).put("seriesId", entry.seriesId))
+            }
+            if (extraOwner) records.put(JSONObject().put("chapterId", goodId)
+                .put("sourceId", entry.sourceId).put("seriesId", "different-series"))
+            File(context.filesDir, "downloads_index.json").writeText(records.toString())
+        }
+
+        private fun chapterDirectory(path: String, id: String): File =
+            File(context.filesDir, "${StorageLocation.DOWNLOADS}/$path").apply {
+                assertTrue(mkdirs())
+                resolve(".chapterid").writeText(id)
+                resolve(".complete").writeText("1")
+            }
+    }
+
+    private companion object { val PAGE_COLOR = Color.rgb(28, 143, 116) }
+}
