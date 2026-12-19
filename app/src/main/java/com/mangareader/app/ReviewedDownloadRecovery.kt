@@ -22,7 +22,10 @@ private const val PATH_INDEX = "download_paths.json"
 private const val ALIASES = "download_id_aliases.json"
 private const val JOURNAL_DIR = "reviewed-download-recovery"
 
-private fun recoveryJournalDirectory(context: Context) = File(context.filesDir, JOURNAL_DIR)
+// Android may expose its own private storage through a platform-managed alias.
+// Normalize the trusted app directory, not any index file or journal beneath it.
+private fun recoveryFilesDir(context: Context): File = context.applicationContext.filesDir.canonicalFile
+private fun recoveryJournalDirectory(context: Context) = File(recoveryFilesDir(context), JOURNAL_DIR)
 
 internal fun reviewedRecoveryHasPendingJournal(context: Context): Boolean {
     val dir = recoveryJournalDirectory(context)
@@ -68,7 +71,7 @@ internal fun inspectReviewedRecoveryDisk(
     checkpoint: () -> Unit,
 ): RecoveryDiskState {
     val app = context.applicationContext
-    val filesDir = app.filesDir
+    val filesDir = recoveryFilesDir(app)
     val indexFile = File(filesDir, DOWNLOAD_INDEX)
     val pathFile = File(filesDir, PATH_INDEX)
     val aliasesFile = File(filesDir, ALIASES)
@@ -89,9 +92,13 @@ internal fun inspectReviewedRecoveryDisk(
         "The app's live chapter mapping does not match the saved path index. No recovery was applied.")
     val selected = StorageLocation.chosen(app)
     val selectedBase = selected?.let(StorageLocation::appFolderIn)
-    val active = StorageLocation.peekResolvedBase(app)
-        ?: selectedBase?.takeIf { StorageLocation.hasAccess(app) && it.isDirectory && it.canRead() && it.canWrite() }
-        ?: throw RecoveryStop("The active download storage cannot be verified without performing a write probe.")
+    val resolvedBase = StorageLocation.peekResolvedBase(app)
+    val active = when {
+        resolvedBase == app.filesDir -> filesDir
+        resolvedBase != null -> resolvedBase
+        else -> selectedBase?.takeIf { StorageLocation.hasAccess(app) && it.isDirectory && it.canRead() && it.canWrite() }
+            ?: throw RecoveryStop("The active download storage cannot be verified without performing a write probe.")
+    }
     requireRecovery(selectedBase == null || (selectedBase == active && selectedBase.canRead() && selectedBase.canWrite()),
         "The selected download storage is unavailable.")
     val activeRoot = File(active, StorageLocation.DOWNLOADS)
@@ -288,7 +295,9 @@ internal class ReviewedDownloadRecovery(private val context: Context, val report
     fun apply(preview: RecoveryPreview, pilot: Int, backupSha: String, checkpoint: () -> Unit): RecoveryDiskState {
         var result: RecoveryDiskState? = null
         DownloadIndex.withReviewedRecoveryLock {
-            DownloadIndexStorage.reviewedTransaction(context) { file ->
+            DownloadIndexStorage.reviewedTransaction(context) { index ->
+                val filesDir = recoveryFilesDir(context)
+                val file = File(filesDir, index.name)
                 val before = preflight(checkpoint)
                 requireRecovery(backupSha.matches(Regex("[a-f0-9]{64}")), "A verified backup export is required.")
                 val approvedRows = report.approved.map { it.number }
@@ -316,10 +325,10 @@ internal class ReviewedDownloadRecovery(private val context: Context, val report
                 if (expected.patch.edits.isNotEmpty()) {
                     checkpoint()
                     recoveryCanWrite(context, before.index.size.toLong() + expected.patch.bytes.size)
-                    val aliasFile = File(context.filesDir, ALIASES)
+                    val aliasFile = File(filesDir, ALIASES)
                     val liveAliases = if (aliasFile.exists()) settledRecoveryFile(aliasFile) else ByteArray(0)
                     requireRecovery(settledRecoveryFile(file).contentEquals(before.index) &&
-                        settledRecoveryFile(File(context.filesDir, PATH_INDEX)).contentEquals(before.paths) &&
+                        settledRecoveryFile(File(filesDir, PATH_INDEX)).contentEquals(before.paths) &&
                         liveAliases.recoverySha256() == before.storage.last(),
                         "An index changed before commit. The journal was kept; nothing was written to the live index.")
                     DownloadIndexStorage.writeAtomic(file, expected.patch.bytes)
@@ -335,7 +344,8 @@ internal class ReviewedDownloadRecovery(private val context: Context, val report
     }
 
     private fun persist(journal: RecoveryJournal) {
-        requireRecovery(directory.isDirectory || directory.mkdirs(), "Could not create the private recovery journal folder.")
+        requireRecovery(directory.canonicalPath == directory.absolutePath &&
+            (directory.isDirectory || directory.mkdirs()), "Could not open a plain private recovery journal folder.")
         val file = File(directory, "${System.currentTimeMillis()}-${UUID.randomUUID()}.json")
         val encoded = journal.encode()
         DownloadIndexStorage.writeAtomic(file, encoded)
@@ -382,7 +392,9 @@ internal class ReviewedDownloadRecovery(private val context: Context, val report
     fun undo(journal: RecoveryJournal, checkpoint: () -> Unit): Boolean {
         var changed = false
         DownloadIndex.withReviewedRecoveryLock {
-            DownloadIndexStorage.reviewedTransaction(context) { file ->
+            DownloadIndexStorage.reviewedTransaction(context) { index ->
+                val filesDir = recoveryFilesDir(context)
+                val file = File(filesDir, index.name)
                 val before = preflight(checkpoint)
                 requireRecovery(journal.reportSha == report.sha256 && before.paths.recoverySha256() == journal.pathSha &&
                     before.files == journal.files, "The path index or reviewed folder files changed. Undo stopped.")
