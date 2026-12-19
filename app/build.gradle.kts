@@ -230,7 +230,7 @@ android {
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2024.09.03"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
@@ -244,7 +244,7 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7") // same version used by Coil
     // Native AVIF decoding on Android 7+, including large source gallery files.
     implementation("io.github.awxkee:avif-coder:2.2.1")
-    implementation("me.saket.telephoto:zoomable-image-coil:0.14.0")
+    implementation("me.saket.telephoto:zoomable-image-coil:0.19.0")
     implementation("me.saket.swipe:swipe:1.3.0")
     // Through the BOM rather than a hard 4.12.0 pin, and the same BOM version
     // :source-api declares — keep the two in step.
@@ -298,7 +298,7 @@ dependencies {
     // and Compose pager rendering on an Android emulator.
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2024.09.03"))
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     // Custom build-type configurations have no generated Kotlin DSL accessor.
