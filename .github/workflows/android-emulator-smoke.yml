@@ -7,6 +7,7 @@ on:
       - ".github/workflows/android-emulator-smoke.yml"
       - "scripts/android_updates_smoke.py"
       - "scripts/android_emulator_launch.sh"
+      - "scripts/android_downloads_offline_test.sh"
       - "app/src/androidTest/**"
       - "app/src/main/java/com/mangareader/app/Backup.kt"
       - "app/src/main/java/com/mangareader/app/BackupVerification.kt"
@@ -119,12 +120,17 @@ jobs:
           script: |
             YOMU_SMOKE_APK=app/build/outputs/apk/deviceTest/app-deviceTest.apk bash scripts/android_emulator_launch.sh
             ./gradlew :app:connectedDeviceTestAndroidTest --build-cache
+            cp -R app/build/outputs/androidTest-results/connected smoke-results/full-device-test-results
+            bash scripts/android_downloads_offline_test.sh
             # The real More entry is opened by the instrumentation test on its synthetic fixture.
             adb pull /data/local/tmp/yomu-reviewed-recovery-entry.png smoke-results/reviewed-recovery-entry.png
             python3 -c 'from pathlib import Path; assert Path("smoke-results/reviewed-recovery-entry.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")'
             adb pull /data/local/tmp/yomu-downloads-tab.png smoke-results/downloads-tab.png
             adb pull /data/local/tmp/yomu-downloads-sort.png smoke-results/downloads-sort.png
             adb pull /data/local/tmp/yomu-downloads-audit.png smoke-results/downloads-audit.png
+            adb pull /data/local/tmp/yomu-downloads-saved-chapters.png smoke-results/downloads-saved-chapters.png
+            adb pull /data/local/tmp/yomu-downloads-saved-chapter-error.png smoke-results/downloads-saved-chapter-error.png
+            adb pull /data/local/tmp/yomu-downloads-saved-chapter-reader.png smoke-results/downloads-saved-chapter-reader.png
 
       - name: Upload Android instrumentation reports
         if: always()
@@ -132,6 +138,7 @@ jobs:
         with:
           name: android-device-test-reports-api${{ matrix.api-level }}
           path: |
+            smoke-results/full-device-test-results/
             app/build/outputs/androidTest-results/connected/
             app/build/reports/androidTests/connected/
           if-no-files-found: ignore
