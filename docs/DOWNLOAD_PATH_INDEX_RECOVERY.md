@@ -234,6 +234,12 @@ new, independently verified ownership evidence supports a separate reviewed plan
 The follow-up TXT confirms the result; it is not a substitute for the original
 approved TXT and SHA-256 in the recovery tool.
 
+On December 19, the restart and offline checks passed, the reviewed recovery was
+accepted, and maintenance ended. The isolated rehearsal [PR #553](https://github.com/MohammedEmad333/MangaReader/pull/553)
+was closed without merging. Do not rerun the approved writes. The remaining 127
+folders still require new ownership evidence and separate approval before any
+write.
+
 ### Final verification before resuming ordinary refresh
 
 Restart Yomu and return directly to **More > Reviewed download recovery**.
