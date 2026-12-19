@@ -195,16 +195,22 @@ The dry run does not change indexes, markers or download files. See
 
 ## Applying separately reviewed exact-marker rows
 
-**Import reviewed recovery report** uses the saved local TXT and its reviewed
-SHA-256. It does not turn a diagnostic run into approval. Follow the separate
-reviewed runbook for the pilot row and do not attach the private TXT to GitHub.
+Open **More > Reviewed download recovery** directly. Do not open the ordinary
+Downloads tab to reach this tool. Maintenance holds ordinary reconciliation
+before the fresh dry run and report import. Save the new TXT locally and use
+it to recheck the separately approved rows. **Choose original dry-run TXT**
+imports the original local report by its reviewed SHA-256; a fresh diagnostic
+report is not approval. Do not attach a private report to GitHub.
 
-First create and verify a fresh password-protected settings backup. Pause the
-queue, plug in the phone, leave its selected storage mounted and run the read-only
-preflight. Verify and keep the separate encrypted export of the two indexes.
-Review the pilot preview and confirm only that row. Review its fresh storage audit
-and offline page preview before seeking separate approval for the remaining rows.
-Check the final result again after restarting, before allowing normal refresh.
+First create and verify a fresh password-protected settings backup. Plug in the
+phone and leave its selected storage mounted. An empty, idle queue is safe;
+otherwise pause it and wait until it is idle. Run the read-only preflight and
+keep the separate verified encrypted export of both indexes. Review the
+one-row preview before requesting separate approval for the pilot write. After
+the write, use the in-tool read-back and offline page preview, without opening
+the ordinary Downloads tab or the regular reader. The remaining rows require
+a separate approval. Check the final result again after restarting, before
+allowing normal refresh.
 
 The writer changes only `downloads_index.json` and makes private recovery
 journals and backup copies. It never calls **Rescan identities**. Keep the
