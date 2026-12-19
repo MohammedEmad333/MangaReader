@@ -63,6 +63,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
+internal fun downloadRowCanOpen(sourceId: String, previousSnapshot: Boolean): Boolean =
+    !previousSnapshot || !sourceId.isAnimeExtensionSourceId()
+
 internal enum class DownloadsSortMode(val label: String) {
     SIZE("Size"),
     TITLE("Title"),
@@ -328,7 +331,7 @@ internal fun DownloadsTab(
             Text(
                 if (previousSnapshot) {
                     if (load.error != null) "Previous list only. Retry to verify storage."
-                    else "Last verified list. Checking storage before enabling these entries…"
+                    else "Last verified list. Checking storage in the background…"
                 } else {
                     "Showing verified saved chapters while checking older folders…"
                 },
@@ -428,14 +431,16 @@ internal fun DownloadsTab(
                         key = { "${it.sourceId.length}:${it.sourceId}${it.seriesId}" },
                         contentType = { "downloaded-series" },
                     ) { entry ->
+                        val openable = downloadRowCanOpen(entry.sourceId, previousSnapshot)
                         DownloadsSeriesRow(
                             entry = entry,
                             dim = marks.dim(entry.seriesId),
                             badgeLocal = marks.badgeLocal && entry.sourceId.isLocalSourceId(),
                             unread = marks.unreadOf(entry.seriesId),
-                            enabled = !previousSnapshot,
+                            enabled = openable,
+                            allowPagePreview = !previousSnapshot,
                             deleteEnabled = currentComplete && !auditingStorage && !checkingOffline && load.error == null,
-                            onOpen = { if (!previousSnapshot) onOpen(entry) },
+                            onOpen = { if (openable) onOpen(entry) },
                             onDelete = {
                                 if (currentComplete && !auditingStorage && !checkingOffline && load.error == null) confirmDelete = entry
                             },

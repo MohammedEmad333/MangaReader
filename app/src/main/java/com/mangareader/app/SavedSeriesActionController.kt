@@ -73,6 +73,15 @@ internal class SavedSeriesActionController(
     fun openDownloads(entry: DownloadedSeries) {
         readerSession.close()
         appState.error = null
+        if (!entry.sourceId.isAnimeExtensionSourceId()) {
+            val source = SavedDownloadsSource(context, entry)
+            adoptSource(source)
+            seriesState.begin(source.series, SeriesOrigin.DOWNLOADS)
+            seriesState.chapters = source.chapters
+            seriesState.fetched = true
+            appState.loading = false
+            return
+        }
         seriesState.begin(
             Series(
                 entry.seriesId,

@@ -11,6 +11,17 @@ internal fun RootSeriesRoute(
     val seriesState = root.series
     val actions = root.actions
     val series = seriesState.active ?: return
+    if (seriesState.origin == SeriesOrigin.DOWNLOADS && browseState.source is SavedDownloadsSource) {
+        SavedDownloadsChapters(
+            title = series.title,
+            chapters = seriesState.chapters,
+            loading = root.reader.loading,
+            error = appState.error,
+            onOpen = actions::openChapter,
+            onBack = actions::backFromSeries,
+        )
+        return
+    }
     val seriesChallengeUrl = browseState.source?.let { source ->
         challengeUrlForSeries(
             seriesUrl = source.seriesUrl(series),

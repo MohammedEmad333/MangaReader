@@ -234,8 +234,10 @@ internal class AppActionController(
     fun backFromSourceBrowse() =
         shellActions.backFromSourceBrowse()
 
-    fun backFromSeries() =
+    fun backFromSeries() {
+        if (browseState.source is SavedDownloadsSource) readerSession.close()
         shellActions.backFromSeries()
+    }
 
     fun searchSeriesTag(tag: String) =
         shellActions.searchSeriesTag(tag)

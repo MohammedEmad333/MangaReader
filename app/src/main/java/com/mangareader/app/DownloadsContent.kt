@@ -275,6 +275,7 @@ internal fun DownloadsSeriesRow(
     onDelete: () -> Unit,
     enabled: Boolean = true,
     deleteEnabled: Boolean = enabled,
+    allowPagePreview: Boolean = enabled,
 ) {
     val isAnime = entry.sourceId.isAnimeExtensionSourceId()
     val unit = when {
@@ -298,7 +299,7 @@ internal fun DownloadsSeriesRow(
             ) {
                 DownloadsThumbnail(
                     entry = entry,
-                    allowPage = enabled && !isAnime,
+                    allowPage = allowPagePreview && !isAnime,
                     modifier = Modifier.width(56.dp).aspectRatio(0.7f).alpha(if (dim) 0.4f else 1f),
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
