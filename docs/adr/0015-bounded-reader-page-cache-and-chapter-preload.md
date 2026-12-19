@@ -1,7 +1,7 @@
 # ADR 0015: Bound the reader page cache and preload the next chapter
 
 - **Date:** 2026-12-14
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
