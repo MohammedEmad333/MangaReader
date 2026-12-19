@@ -24,7 +24,7 @@ android {
 
     // Instrumentation uses a non-minified variant so Compose test hooks remain
     // available. Published debug keeps its normal R8 settings.
-    testBuildType = "deviceTest"
+    testBuildType = if (providers.gradleProperty("yomuRehearsalTests").orNull == "true") "rehearsal" else "deviceTest"
 
     defaultConfig {
         applicationId = "com.mangareader.app"
@@ -41,6 +41,7 @@ android {
         // a 403 from a missing cover). Separate from BuildConfig.DEBUG so the
         // non-debuggable preview build keeps them; off only in release.
         buildConfigField("boolean", "DIAGNOSTICS", "false")
+        buildConfigField("boolean", "REHEARSAL", "false")
     }
 
     signingConfigs {
@@ -193,6 +194,14 @@ android {
         create("deviceTest") {
             initWith(getByName("debug"))
             isMinifyEnabled = false
+            matchingFallbacks += listOf("debug")
+            signingConfig = signingConfigs.getByName("debug")
+        }
+        create("rehearsal") {
+            initWith(getByName("deviceTest"))
+            applicationIdSuffix = ".rehearsal"
+            versionNameSuffix = "-rehearsal"
+            buildConfigField("boolean", "REHEARSAL", "true")
             matchingFallbacks += listOf("debug")
             signingConfig = signingConfigs.getByName("debug")
         }
