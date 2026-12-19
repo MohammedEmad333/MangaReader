@@ -116,8 +116,8 @@ jobs:
             YOMU_SMOKE_APK=app/build/outputs/apk/deviceTest/app-deviceTest.apk bash scripts/android_emulator_launch.sh
             ./gradlew :app:connectedDeviceTestAndroidTest --build-cache
             # The real More entry is opened by the instrumentation test on its synthetic fixture.
-            adb exec-out run-as com.mangareader.app cat cache/reviewed-recovery-entry.png > smoke-results/reviewed-recovery-entry.png
-            test -s smoke-results/reviewed-recovery-entry.png
+            adb pull /data/local/tmp/yomu-reviewed-recovery-entry.png smoke-results/reviewed-recovery-entry.png
+            python3 -c 'from pathlib import Path; assert Path("smoke-results/reviewed-recovery-entry.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")'
 
       - name: Upload Android instrumentation reports
         if: always()
