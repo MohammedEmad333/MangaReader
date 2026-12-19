@@ -139,8 +139,28 @@ The reported cold diagnostic recorded 689 ms for theme preferences, 243 ms
 for Library JSON, 14,804 ms for downloaded IDs and 102 ms for SeriesIndex.
 The old 15,838 ms total summed operations. It did not measure a grid frame.
 [ADR 0016](adr/0016-library-first-render-independent-of-download-verification.md)
-removes verification from the first-render dependency graph. No same-device
-speedup has been measured yet.
+removes verification from the first-render dependency graph.
+
+### Same-device quick check (2026-12-20)
+
+On the same phone, force-stop Yomu before launch and time from tapping the
+launcher icon until the first Library tiles are visible. Reported results for
+the two 0.341 Preview builds:
+
+| Build | Launcher tap to first Library tiles |
+|---|---|
+| Before (`e4c52e5`) | 32–40 s |
+| After (`cff375a`) | Under 1 s |
+
+A separate startup diagnostic on `cff375a` recorded the first Library grid
+draw at +876 ms from process start in one run. It does not include time from
+the launcher tap to process start and is not the after value for the table.
+The after build includes both the verification change (#548) and the Downloads
+redesign (#556), so this is not an isolated measurement of #548. The reported
+bounds are not medians; the 15-run and in-process checks below were not run
+for this comparison.
+
+### Repeatable procedure
 
 1. Use the same test device, build variant, Library category, permissions,
    grid settings and thousands of downloaded chapters for both revisions.
