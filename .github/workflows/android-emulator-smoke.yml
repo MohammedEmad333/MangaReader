@@ -17,6 +17,10 @@ on:
       - "app/src/main/java/com/mangareader/app/LibraryDerivedState.kt"
       - "app/src/main/java/com/mangareader/app/LibraryHistoryRecency.kt"
       - "app/src/main/java/com/mangareader/app/DownloadsTab.kt"
+      - "app/src/main/java/com/mangareader/app/DownloadsContent.kt"
+      - "app/src/main/java/com/mangareader/app/DownloadsThumbnail.kt"
+      - "app/src/main/java/com/mangareader/app/DownloadCovers.kt"
+      - "app/src/main/java/com/mangareader/app/AnimeOfflineDownloadsPanel.kt"
       - "app/src/main/java/com/mangareader/app/DownloadIndex.kt"
       - "app/src/main/java/com/mangareader/app/DownloadIndexBuilder.kt"
       - "app/src/main/java/com/mangareader/app/DownloadPaths.kt"
@@ -118,6 +122,9 @@ jobs:
             # The real More entry is opened by the instrumentation test on its synthetic fixture.
             adb pull /data/local/tmp/yomu-reviewed-recovery-entry.png smoke-results/reviewed-recovery-entry.png
             python3 -c 'from pathlib import Path; assert Path("smoke-results/reviewed-recovery-entry.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")'
+            for screen in downloads-tab downloads-sort downloads-audit; do
+              adb pull "/data/local/tmp/yomu-$screen.png" "smoke-results/$screen.png"
+            done
 
       - name: Upload Android instrumentation reports
         if: always()
@@ -130,7 +137,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Upload Updates and reviewed recovery screen captures
+      - name: Upload app screen captures
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -138,6 +145,7 @@ jobs:
           path: |
             smoke-results/updates-screen.png
             smoke-results/reviewed-recovery-entry.png
+            smoke-results/downloads-*.png
           if-no-files-found: error
           retention-days: 7
 
