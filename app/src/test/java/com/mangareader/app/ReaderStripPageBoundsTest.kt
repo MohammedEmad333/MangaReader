@@ -36,6 +36,19 @@ class ReaderStripPageBoundsTest {
         assertSame(retried.single(), unsupported.single())
     }
 
+    @Test fun openingWindowReadsBeforeOffscreenPagesAndIsReusedByFullScan() {
+        val files = List(5) { index -> temp.newFile("page-$index").apply { writeBytes(byteArrayOf(1)) } }
+        val readOrder = mutableListOf<String>()
+        val bounds = ReaderStripPageBounds(100, 300)
+        val read: (java.io.File) -> ReaderStripPageBounds = { readOrder += it.name; bounds }
+        val opening = readerStripPageSlots(files, emptyMap(), emptyList(), priorityWindow = 1..3, readBounds = read)
+        assertEquals(listOf("page-1", "page-2", "page-3"), readOrder)
+        assertEquals(listOf(null, bounds, bounds, bounds, null), opening.map { it?.bounds })
+        val all = readerStripPageSlots(files, emptyMap(), opening, readBounds = read)
+        assertEquals(listOf("page-1", "page-2", "page-3", "page-0", "page-4"), readOrder)
+        assertEquals(List(5) { bounds }, all.map { it?.bounds })
+    }
+
     @Test fun readThatRacesReplacementIsNotUsed() {
         val file = temp.newFile().apply { writeBytes(byteArrayOf(1)) }
         val raced = readerStripPageSlots(listOf(file), emptyMap(), emptyList()) {
