@@ -9,13 +9,18 @@ import java.io.File
 internal fun isUsableReaderPage(file: File?): Boolean {
     if (file == null || !file.isFile || file.length() == 0L) return false
     return try {
-        val prefix = file.inputStream().use { it.readPagePrefix() }
-        !isObviouslyInvalidPage(prefix) && !isTruncatedKnownImage(prefix, file.length())
+        hasUsablePageContent(file)
     } catch (_: java.io.IOException) {
         false
     } catch (_: SecurityException) {
         false
     }
+}
+
+/** Badge refreshes must distinguish read failures from invalid image data. */
+internal fun hasUsablePageContent(file: File): Boolean {
+    val prefix = file.inputStream().use { it.readPagePrefix() }
+    return !isObviouslyInvalidPage(prefix) && !isTruncatedKnownImage(prefix, file.length())
 }
 
 /** Only offer retry for a missing page in the chapter currently being read. */

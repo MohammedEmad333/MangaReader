@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * What the first frame waited on.
+ * First-use costs and the first populated Library grid draw.
  *
  * The board item is "the app takes some time to open", and reading the code got
  * as far as naming suspects and no further — which is where three handoffs have
@@ -37,7 +37,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 object StartupTimings {
 
-    private class Mark(val offsetMs: Long, val durationMs: Long)
+    private class Mark(val offsetMs: Long, val durationMs: Long, val background: Boolean = false)
 
     private val marks = ConcurrentHashMap<String, Mark>()
 
@@ -69,6 +69,23 @@ object StartupTimings {
         }
     }
 
+    private val gridOffset = java.util.concurrent.atomic.AtomicLong(-1L)
+
+    fun firstGridFrame() {
+        if (gridOffset.get() < 0) {
+            gridOffset.compareAndSet(-1L, SystemClock.elapsedRealtime() - processStart)
+        }
+    }
+
+    suspend fun <T> backgroundOnce(name: String, block: suspend () -> T): T {
+        if (marks.containsKey(name)) return block()
+        val start = SystemClock.elapsedRealtime()
+        val result = block() // A cancelled or failed attempt must not mask the first success.
+        marks.putIfAbsent(name, Mark(start - processStart, SystemClock.elapsedRealtime() - start, true))
+        order.addIfAbsent(name)
+        return result
+    }
+
     /** The dialog body. Run this off the main thread — it stats and reads prefs. */
     fun report(context: Context): String = buildString {
         append("Milliseconds, first call only.\n")
@@ -78,16 +95,21 @@ object StartupTimings {
             append("Nothing recorded yet.\n")
             append("Open the Library tab, then come back.\n")
         } else {
-            for (name in order) {
-                val mark = marks[name] ?: continue
-                append(name).append('\n')
-                append("    ").append(mark.durationMs).append(" ms")
-                append("   (at +").append(mark.offsetMs).append(" ms)\n")
+            val snapshot = order.mapNotNull { name -> marks[name]?.let { name to it } }
+            for (background in listOf(false, true)) {
+                val section = snapshot.filter { it.second.background == background }
+                append(if (background) "Background (first success)\n" else "Render-path first uses\n")
+                for ((name, mark) in section.sortedBy { it.second.offsetMs }) {
+                    append(name).append(": ").append(mark.durationMs).append(" ms")
+                    append("   (at +").append(mark.offsetMs).append(" ms)\n")
+                }
+                append("Duration sum: ").append(section.sumOf { it.second.durationMs }).append(" ms\n")
             }
-            val measured = order.sumOf { marks[it]?.durationMs ?: 0L }
-            append("\nMeasured total: ").append(measured).append(" ms\n")
-            append("Anything above that is elsewhere.\n")
+            append("Operations may overlap. Sums are not elapsed startup time.\n")
         }
+        val offset = gridOffset.get()
+        append("First Library grid frame (draw): ")
+        append(if (offset < 0) "not recorded" else "+$offset ms").append('\n')
 
         append('\n')
         appendPrefsSize(context)

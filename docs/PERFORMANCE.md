@@ -132,3 +132,27 @@ Needs a phone with extensions installed and network access to real sources:
   two-decode bound is verified by unit tests only);
 - memory over a long reading session;
 - the effect of the cache bound on cover-cache survival under storage pressure.
+
+## First populated Library grid
+
+The reported cold diagnostic recorded 689 ms for theme preferences, 243 ms
+for Library JSON, 14,804 ms for downloaded IDs and 102 ms for SeriesIndex.
+The old 15,838 ms total summed operations. It did not measure a grid frame.
+[ADR 0016](adr/0016-library-first-render-independent-of-download-verification.md)
+removes verification from the first-render dependency graph. No same-device
+speedup has been measured yet.
+
+1. Use the same test device, build variant, Library category, permissions,
+   grid settings and thousands of downloaded chapters for both revisions.
+   Preserve data. Use an isolated test install with compatible signing keys.
+   For the baseline, backport only the grid draw marker or capture a frame trace.
+2. Force-stop before each cold launch. Record process launch TotalTime and
+   Startup timings separately. Capture the first populated grid draw offset
+   and the start and duration of downloaded IDs after verification finishes.
+   Repeat 15 times and compare medians. Duration sums may overlap.
+3. Revisit Library in-process with a populated ID cache. Compare with a cold
+   cache and badges disabled. First-use marks are process-scoped, so use a
+   trace for repeated visits. Confirm rows are usable during a long scan,
+   badges arrive later without reordering, and permission changes clear stale IDs.
+4. PR packaging uploads the debug-key preview as yomu-preview for seven days.
+   It is unsuitable for updating an install signed with the release key.

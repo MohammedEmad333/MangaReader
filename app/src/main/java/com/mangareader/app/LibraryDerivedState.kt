@@ -10,7 +10,6 @@ import kotlinx.coroutines.withContext
 
 internal data class LibraryDerivedState(
     val readIds: Set<String>,
-    val downloadedIds: Set<String>,
     val counts: Map<String, SeriesCounts>,
     val groups: List<LibraryGroupView>,
     val ordering: List<Any?>,
@@ -18,7 +17,6 @@ internal data class LibraryDerivedState(
 
 private data class LibraryDerivedInputs(
     val readIds: Set<String>,
-    val downloadedIds: Set<String>,
     val counts: Map<String, SeriesCounts>,
     val nsfwSources: Map<String, Boolean>,
     val lastReadAt: Map<String, Long>,
@@ -30,9 +28,7 @@ private fun rememberLibraryDerivedInputs(
     tick: Int,
     categories: List<Category>,
     sort: LibrarySort,
-    badgeDl: Boolean,
     badgeUnread: Boolean,
-    fDownloaded: FilterState,
     fUnread: FilterState,
     fStarted: FilterState,
     fCompleted: FilterState,
@@ -46,9 +42,7 @@ private fun rememberLibraryDerivedInputs(
         tick,
         categories,
         sort,
-        badgeDl,
         badgeUnread,
-        fDownloaded,
         fUnread,
         fStarted,
         fCompleted,
@@ -64,18 +58,6 @@ private fun rememberLibraryDerivedInputs(
             } else {
                 Categories.seriesIn(appContext, readCat.id)
             }
-
-            // seriesIds() is already the cheap download-index path, but it can
-            // still probe one marker per downloaded chapter on a cold process.
-            // It belongs on IO, not in the frame that is opening the library.
-            val downloadedIds =
-                if (!badgeDl && fDownloaded == FilterState.OFF) {
-                    emptySet()
-                } else {
-                    StartupTimings.once("Downloaded ids") {
-                        DownloadIndex.seriesIds(appContext)
-                    }
-                }
 
             val wantsCounts =
                 badgeUnread ||
@@ -107,7 +89,6 @@ private fun rememberLibraryDerivedInputs(
 
             LibraryDerivedInputs(
                 readIds = readIds,
-                downloadedIds = downloadedIds,
                 counts = counts,
                 nsfwSources = nsfwSources,
                 lastReadAt = lastReadAt,
@@ -129,9 +110,7 @@ internal fun rememberLibraryDerivedState(
     sort: LibrarySort,
     ascending: Boolean,
     randomSeed: Int,
-    badgeDl: Boolean,
     badgeUnread: Boolean,
-    fDownloaded: FilterState,
     fLocal: FilterState,
     fRead: FilterState,
     fUnread: FilterState,
@@ -150,7 +129,6 @@ internal fun rememberLibraryDerivedState(
         grouping,
         search,
         mediaFilter,
-        fDownloaded,
         fLocal,
         fRead,
         fUnread,
@@ -164,7 +142,6 @@ internal fun rememberLibraryDerivedState(
             grouping,
             search.trim(),
             mediaFilter,
-            fDownloaded,
             fLocal,
             fRead,
             fUnread,
@@ -179,9 +156,7 @@ internal fun rememberLibraryDerivedState(
         tick = tick,
         categories = categories,
         sort = sort,
-        badgeDl = badgeDl,
         badgeUnread = badgeUnread,
-        fDownloaded = fDownloaded,
         fUnread = fUnread,
         fStarted = fStarted,
         fCompleted = fCompleted,
@@ -200,7 +175,6 @@ internal fun rememberLibraryDerivedState(
         sort,
         ascending,
         randomSeed,
-        fDownloaded,
         fLocal,
         fRead,
         fUnread,
@@ -215,14 +189,12 @@ internal fun rememberLibraryDerivedState(
             sort = sort,
             ascending = ascending,
             randomSeed = randomSeed,
-            filterDownloaded = fDownloaded,
             filterLocal = fLocal,
             filterRead = fRead,
             filterUnread = fUnread,
             filterStarted = fStarted,
             filterCompleted = fCompleted,
             filterNsfw = fNsfw,
-            downloadedIds = inputs.downloadedIds,
             readIds = inputs.readIds,
             counts = inputs.counts,
             nsfwSources = inputs.nsfwSources,
@@ -243,7 +215,6 @@ internal fun rememberLibraryDerivedState(
     val resolvedGroups = groups ?: return null
     return LibraryDerivedState(
         readIds = inputs.readIds,
-        downloadedIds = inputs.downloadedIds,
         counts = inputs.counts,
         groups = resolvedGroups,
         ordering = ordering,
