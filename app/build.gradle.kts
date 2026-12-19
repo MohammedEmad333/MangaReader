@@ -6,6 +6,7 @@ plugins {
 
 val releaseKeystoreFile = rootProject.file("release.keystore")
 val releaseKeystorePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD").orEmpty()
+val rehearsalKeystore = providers.environmentVariable("YOMU_REHEARSAL_KEYSTORE").orNull
 
 android {
     namespace = "com.mangareader.app"
@@ -45,6 +46,12 @@ android {
     }
 
     signingConfigs {
+        if (rehearsalKeystore != null) create("rehearsalCiDebug") {
+            storeFile = file(rehearsalKeystore)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         // The key itself is never committed. CI reconstructs release.keystore
         // from GitHub Secrets. The same stable key can sign the published debug
         // APK so Android accepts future CI builds as in-place updates.
@@ -203,7 +210,7 @@ android {
             versionNameSuffix = "-rehearsal"
             buildConfigField("boolean", "REHEARSAL", "true")
             matchingFallbacks += listOf("debug")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (rehearsalKeystore == null) "debug" else "rehearsalCiDebug")
         }
     }
 
