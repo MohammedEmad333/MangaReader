@@ -140,6 +140,12 @@ class ReaderLongStripDeviceTest {
                         pageGap = 0.dp,
                         onRetryPage = {},
                         imageLoader = loader,
+                        readPageBounds = { file ->
+                            if (file == target) record("reading bounds for ${target.name}")
+                            readReaderStripBounds(file).also { bounds ->
+                                if (file == target) record("read ${target.name} bounds $bounds")
+                            }
+                        },
                     )
                 }
             }
@@ -156,7 +162,7 @@ class ReaderLongStripDeviceTest {
                 }
                 decodeError.get()?.let { throw AssertionError("$phase: fixture decode failed; events=$events", it) }
             }
-            awaitFixture("first slot measured") {
+            awaitFixture("first slot measured (expected ${expectedHeight}px from width ${width}px)") {
                 compose.runOnUiThread {
                     state.layoutInfo.visibleItemsInfo.any { it.index == TARGET_LIST_INDEX && it.size == expectedHeight }
                 }
