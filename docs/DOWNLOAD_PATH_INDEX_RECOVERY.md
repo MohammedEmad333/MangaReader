@@ -192,3 +192,21 @@ URL identity is additional evidence, not a recovery action. Candidates still
 pass the ordinary marker, physical-folder, duplicate and path-conflict checks.
 The dry run does not change indexes, markers or download files. See
 [ADR 0014](adr/0014-use-verified-tachiyomi-marker-urls.md).
+
+## Applying separately reviewed exact-marker rows
+
+**Import reviewed recovery report** uses the saved local TXT and its reviewed
+SHA-256. It does not turn a diagnostic run into approval. Follow the separate
+reviewed runbook for the pilot row and do not attach the private TXT to GitHub.
+
+First create and verify a fresh password-protected settings backup. Pause the
+queue, plug in the phone, leave its selected storage mounted and run the read-only
+preflight. Verify and keep the separate encrypted export of the two indexes.
+Review the pilot preview and confirm only that row. Review its fresh storage audit
+and offline page preview before seeking separate approval for the remaining rows.
+Check the final result again after restarting, before allowing normal refresh.
+
+The writer changes only `downloads_index.json` and makes private recovery
+journals and backup copies. It never calls **Rescan identities**. Keep the
+journal and backup on any failure; compare the recorded checksums rather than
+resetting the live index. See [ADR 0017](adr/0017-reviewed-download-index-recovery.md).
