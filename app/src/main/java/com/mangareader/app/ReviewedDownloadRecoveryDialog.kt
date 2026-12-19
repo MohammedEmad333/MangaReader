@@ -64,11 +64,11 @@ private fun localDocument(uri: Uri): Uri {
     return uri
 }
 
-private fun recoveryDocument(action: String, mime: String) = Intent(action).apply {
+private fun recoveryDocument(action: String, mime: String, name: String? = null) = Intent(action).apply {
     type = mime
     addCategory(Intent.CATEGORY_OPENABLE)
     putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-    if (action == Intent.ACTION_CREATE_DOCUMENT) putExtra(Intent.EXTRA_TITLE, "Yomu-download-index-backup-${System.currentTimeMillis()}.json")
+    if (name != null) putExtra(Intent.EXTRA_TITLE, name)
 }
 
 private fun verifyRecoveryPage(row: ReviewedDownloadRow): Bitmap {
@@ -112,7 +112,9 @@ internal fun ReviewedDownloadRecoveryDialog(onClose: () -> Unit) {
     var sampledSourceIds by remember { mutableStateOf(emptySet<String>()) }
     var sourceSample by remember { mutableStateOf<Pair<String, Bitmap>?>(null) }
     var backupSha by remember { mutableStateOf("") }
-    val queuePaused = DownloadQueue.paused && DownloadQueue.activeId == null
+    var freshDryRun by remember { mutableStateOf<DownloadRecoveryDryRunReport?>(null) }
+    var savedDryRunSha by remember { mutableStateOf("") }
+    val queueIdle = reviewedRecoveryQueueIsIdle(DownloadQueue.paused, DownloadQueue.activeId, DownloadQueue.items.isNotEmpty())
 
     LaunchedEffect(Unit) {
         var maintenance = false
@@ -149,9 +151,25 @@ internal fun ReviewedDownloadRecoveryDialog(onClose: () -> Unit) {
         }
     }
 
+    val saveDryRun = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val uri = result.data?.data
+        val fresh = freshDryRun
+        if (result.resultCode == Activity.RESULT_OK && uri != null && fresh != null) {
+            runStep(work = {
+                val target = localDocument(uri)
+                val bytes = fresh.toPlainText().encodeToByteArray()
+                context.contentResolver.openOutputStream(target, "wt")?.use { it.write(bytes) }
+                    ?: throw RecoveryStop("The dry-run TXT could not be saved.")
+                val readBack = context.contentResolver.openInputStream(target)?.use { readRecoveryInput(it, bytes.size) }
+                if (readBack == null || !readBack.contentEquals(bytes)) throw RecoveryStop("The dry-run TXT did not read back correctly.")
+                bytes.recoverySha256()
+            }, done = { savedDryRunSha = it })
+        }
+    }
+
     val importReport = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val uri = result.data?.data
-        if (result.resultCode == Activity.RESULT_OK && uri != null) {
+        if (result.resultCode == Activity.RESULT_OK && uri != null && queueIdle) {
             val trustedSha = sha
             runStep(work = {
                 val bytes = context.contentResolver.openInputStream(localDocument(uri))?.use { readRecoveryInput(it, 4 * 1024 * 1024) }
@@ -193,7 +211,7 @@ internal fun ReviewedDownloadRecoveryDialog(onClose: () -> Unit) {
     val pilot = report?.approved?.singleOrNull { it.number == pilotNumber.toIntOrNull() }
     val pending = preview
     val prior = journal
-    val enabled = ready && !busy && !stopped && queuePaused
+    val enabled = ready && !busy && !stopped && queueIdle
     val pilotWasWritten = pilot != null && prior != null && !prior.undo && prior.numbers == listOf(pilot.number) &&
         baseline?.index?.contentEquals(prior.after) == true
     val batchWasWritten = report != null && prior != null && !prior.undo && prior.numbers.size > 1 &&
@@ -207,17 +225,39 @@ internal fun ReviewedDownloadRecoveryDialog(onClose: () -> Unit) {
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
                 if (!ready) Text("Waiting for the ordinary Downloads refresh to finish…")
-                if (!queuePaused) Text("Pause the download queue and wait until it is idle before continuing.")
+                if (ready) Text("Maintenance on. Ordinary Downloads refresh is paused.")
+                if (!queueIdle) {
+                    Text("Pause the download queue and wait until it is idle before continuing.")
+                    if (!DownloadQueue.paused) TextButton(enabled = ready && !busy, onClick = {
+                        DownloadService.start(context, DownloadService.ACTION_PAUSE)
+                    }) { Text("Pause download queue") }
+                }
                 if (message.isNotEmpty()) Text(message)
                 if (report == null) {
+                    TextButton(enabled = enabled, onClick = {
+                        freshDryRun = null
+                        savedDryRunSha = ""
+                        runStep(work = { job -> generateReviewedDownloadDryRun(context) { job.ensureActive() } },
+                            done = { freshDryRun = it })
+                    }) { Text("Generate fresh recovery dry-run") }
+                    freshDryRun?.let { fresh ->
+                        Text("${fresh.entries.size} complete unlinked folders · ${fresh.proposedCount} proposed · ${fresh.reviewCount} need review")
+                        TextButton(enabled = enabled, onClick = {
+                            saveDryRun.launch(recoveryDocument(Intent.ACTION_CREATE_DOCUMENT, "text/plain",
+                                "Yomu-recovery-dry-run-${System.currentTimeMillis()}.txt"))
+                        }) { Text("Save fresh dry-run TXT") }
+                    }
+                    if (savedDryRunSha.isNotEmpty()) SelectionContainer {
+                        Text("Saved dry-run SHA-256: $savedDryRunSha")
+                    }
                     Text("Enter the reviewed report's SHA-256 from your plan. Use the original TXT saved on this device.")
                     OutlinedTextField(sha, { sha = it.take(64) }, label = { Text("Reviewed SHA-256") }, singleLine = true)
-                    TextButton(enabled = ready && !busy && sha.matches(Regex("[0-9a-fA-F]{64}")), onClick = {
+                    TextButton(enabled = enabled && sha.matches(Regex("[0-9a-fA-F]{64}")), onClick = {
                         importReport.launch(recoveryDocument(Intent.ACTION_OPEN_DOCUMENT, "*/*"))
                     }) { Text("Choose original dry-run TXT") }
                 } else {
                     Text("${report.approved.size} exact approved rows · ${report.excludedPaths.size} excluded folders")
-                    if (baseline == null || stopped) TextButton(enabled = ready && !busy && queuePaused, onClick = {
+                    if (baseline == null || stopped) TextButton(enabled = ready && !busy && queueIdle, onClick = {
                         runStep(work = { job -> recovery.preflight { job.ensureActive() }.let { it to recovery.latestJournal(it) } }, done = {
                             state = it.first
                             journal = it.second
@@ -274,7 +314,8 @@ internal fun ReviewedDownloadRecoveryDialog(onClose: () -> Unit) {
                                 OutlinedTextField(password, { password = it }, label = { Text("Index backup password") },
                                     singleLine = true, visualTransformation = PasswordVisualTransformation())
                                 TextButton(enabled = enabled && settingsChecked && password.length >= BackupEnvelope.MIN_PASSWORD_LENGTH, onClick = {
-                                    export.launch(recoveryDocument(Intent.ACTION_CREATE_DOCUMENT, "application/json"))
+                                    export.launch(recoveryDocument(Intent.ACTION_CREATE_DOCUMENT, "application/json",
+                                        "Yomu-download-index-backup-${System.currentTimeMillis()}.json"))
                                 }) { Text("Create and verify encrypted copy of both indexes") }
                             } else {
                                 SelectionContainer { Text("Verified export SHA-256: $backupSha") }
