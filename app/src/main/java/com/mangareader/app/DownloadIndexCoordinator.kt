@@ -115,96 +115,98 @@ internal object DownloadIndexCoordinator {
                 items = memory?.items, previousSnapshot = memory != null, revision = key.revision,
             ),
         ) { emit ->
-            val previous = DownloadDisplayCache.read(app, key.storage)?.items
-            var indexed: List<DownloadedSeries>? = null
-            var unavailable = false
-            var unverified = 0
-            var presentation = DownloadsLoadState(
-                items = previous, previousSnapshot = previous != null, revision = key.revision,
-            )
-            fun publish(next: DownloadsLoadState) {
-                presentation = next
-                emit(next)
-            }
             val jobContext = coroutineContext
-            fun current() {
-                jobContext.ensureActive()
-                DownloadIndex.checkCurrent(app, key.revision, key.storage)
-            }
-            try {
-                current()
-                publish(presentation.copy(progress = DownloadScanProgress("Preparing local storage")))
-                StorageLocation.invalidate()
-                Downloads.invalidateCompletion(invalidateIndex = false)
-                val scan = DownloadIndexScan(
-                    app,
-                    checkpoint = { jobContext.ensureActive() },
-                    reportProgress = { progress -> publish(presentation.copy(progress = progress)) },
+            DownloadIndex.withOrdinaryDownloadRefresh(app) {
+                val previous = DownloadDisplayCache.read(app, key.storage)?.items
+                var indexed: List<DownloadedSeries>? = null
+                var unavailable = false
+                var unverified = 0
+                var presentation = DownloadsLoadState(
+                    items = previous, previousSnapshot = previous != null, revision = key.revision,
                 )
-                // Publish the freshly verified index before legacy recovery,
-                // including on warm starts with a previous display snapshot.
-                val quick = DownloadIndex.listIndexed(app, scan)
-                indexed = quick
-                current()
-                unavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app)
-                unverified = unverifiedDownloadRecordCount(DownloadIndexStorage.readForRecovery(app), quick)
-                val showPrevious = quick.isEmpty() && !previous.isNullOrEmpty()
-                publish(DownloadsLoadState(
-                    items = if (showPrevious) previous else quick,
-                    previousSnapshot = showPrevious,
-                    storageUnavailable = unavailable,
-                    unverifiedRecords = unverified, revision = key.revision,
-                    progress = DownloadScanProgress("Checking older download folders"),
-                ))
-                // First successful quick verification can seed display history.
-                // Do not replace existing nonempty history with a partial result.
-                if (!unavailable && previous.isNullOrEmpty() && quick.isNotEmpty()) {
-                    DownloadDisplayCache.write(
-                        app, DownloadDisplaySnapshot(key.storage, System.currentTimeMillis(), quick),
-                        key.revision,
-                    )
+                fun publish(next: DownloadsLoadState) {
+                    presentation = next
+                    emit(next)
                 }
-
-                coroutineContext.ensureActive()
-                val recovered = DownloadIndex.list(app, scan, key.revision, key.storage)
-                current()
-                unavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app)
-                unverified = unverifiedDownloadRecordCount(DownloadIndexStorage.readForRecovery(app), recovered)
-                current()
-                if (!unavailable && (recovered.isNotEmpty() || unverified == 0)) {
-                    DownloadDisplayCache.write(
+                fun current() {
+                    jobContext.ensureActive()
+                    DownloadIndex.checkCurrent(app, key.revision, key.storage)
+                }
+                try {
+                    current()
+                    publish(presentation.copy(progress = DownloadScanProgress("Preparing local storage")))
+                    StorageLocation.invalidate()
+                    Downloads.invalidateCompletion(invalidateIndex = false)
+                    val scan = DownloadIndexScan(
                         app,
-                        DownloadDisplaySnapshot(key.storage, System.currentTimeMillis(), recovered),
-                        key.revision,
+                        checkpoint = { jobContext.ensureActive() },
+                        reportProgress = { progress -> publish(presentation.copy(progress = progress)) },
                     )
+                    // Publish the freshly verified index before legacy recovery,
+                    // including on warm starts with a previous display snapshot.
+                    val quick = DownloadIndex.listIndexed(app, scan)
+                    indexed = quick
+                    current()
+                    unavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app)
+                    unverified = unverifiedDownloadRecordCount(DownloadIndexStorage.readForRecovery(app), quick)
+                    val showPrevious = quick.isEmpty() && !previous.isNullOrEmpty()
+                    publish(DownloadsLoadState(
+                        items = if (showPrevious) previous else quick,
+                        previousSnapshot = showPrevious,
+                        storageUnavailable = unavailable,
+                        unverifiedRecords = unverified, revision = key.revision,
+                        progress = DownloadScanProgress("Checking older download folders"),
+                    ))
+                    // First successful quick verification can seed display history.
+                    // Do not replace existing nonempty history with a partial result.
+                    if (!unavailable && previous.isNullOrEmpty() && quick.isNotEmpty()) {
+                        DownloadDisplayCache.write(
+                            app, DownloadDisplaySnapshot(key.storage, System.currentTimeMillis(), quick),
+                            key.revision,
+                        )
+                    }
+
+                    jobContext.ensureActive()
+                    val recovered = DownloadIndex.list(app, scan, key.revision, key.storage)
+                    current()
+                    unavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app)
+                    unverified = unverifiedDownloadRecordCount(DownloadIndexStorage.readForRecovery(app), recovered)
+                    current()
+                    if (!unavailable && (recovered.isNotEmpty() || unverified == 0)) {
+                        DownloadDisplayCache.write(
+                            app,
+                            DownloadDisplaySnapshot(key.storage, System.currentTimeMillis(), recovered),
+                            key.revision,
+                        )
+                    }
+                    current()
+                    emit(DownloadsLoadState(
+                        items = recovered, complete = true, storageUnavailable = unavailable,
+                        unverifiedRecords = unverified, revision = key.revision,
+                    ))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: DownloadIndexChangedException) {
+                    emit(DownloadsLoadState(
+                        items = previous, previousSnapshot = true, complete = true,
+                        error = "Downloads changed. Checking again or tap Retry.",
+                        revision = key.revision,
+                    ))
+                } catch (_: Exception) {
+                    // Previously verified rows are display-only when no current
+                    // indexed result was obtained. Never replace the saved cache
+                    // with an empty or failed scan.
+                    val changed = runCatching { current() }.isFailure
+                    val verified = indexed?.takeUnless { changed }
+                    emit(DownloadsLoadState(
+                        items = verified ?: previous, previousSnapshot = verified == null,
+                        complete = true, storageUnavailable = unavailable,
+                        unverifiedRecords = unverified,
+                        error = if (verified == null) "Could not verify downloads. Check storage and retry."
+                            else "Older folders could not be checked. Verified chapters remain available.",
+                        revision = key.revision,
+                    ))
                 }
-                current()
-                emit(DownloadsLoadState(
-                    items = recovered, complete = true, storageUnavailable = unavailable,
-                    unverifiedRecords = unverified, revision = key.revision,
-                ))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: DownloadIndexChangedException) {
-                emit(DownloadsLoadState(
-                    items = previous, previousSnapshot = true, complete = true,
-                    error = "Downloads changed. Checking again or tap Retry.",
-                    revision = key.revision,
-                ))
-            } catch (_: Exception) {
-                // Previously verified rows are display-only when no current
-                // indexed result was obtained. Never replace the saved cache
-                // with an empty or failed scan.
-                val changed = runCatching { current() }.isFailure
-                val verified = indexed?.takeUnless { changed }
-                emit(DownloadsLoadState(
-                    items = verified ?: previous, previousSnapshot = verified == null,
-                    complete = true, storageUnavailable = unavailable,
-                    unverifiedRecords = unverified,
-                    error = if (verified == null) "Could not verify downloads. Check storage and retry."
-                        else "Older folders could not be checked. Verified chapters remain available.",
-                    revision = key.revision,
-                ))
             }
         }
     }

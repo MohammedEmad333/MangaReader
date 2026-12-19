@@ -50,6 +50,26 @@ object DownloadIndex {
     internal val changes = revisionFlow.asStateFlow()
     internal fun revision(): Long = revisionFlow.value
     private val reconcileLock = Any()
+    @Volatile private var reviewedRecovery = false
+
+    internal fun beginReviewedRecovery() = synchronized(reconcileLock) {
+        check(!reviewedRecovery) { "Reviewed recovery is already open." }
+        reviewedRecovery = true
+    }
+
+    internal fun endReviewedRecovery() = synchronized(reconcileLock) {
+        reviewedRecovery = false
+        invalidate()
+    }
+
+    internal fun withReviewedRecoveryLock(operation: () -> Unit) = synchronized(reconcileLock) {
+        check(reviewedRecovery) { "The reviewed recovery screen is closed." }
+        operation()
+    }
+
+    internal fun withOrdinaryDownloadRefresh(context: Context, operation: () -> Unit) = synchronized(reconcileLock) {
+        if (!reviewedRecovery && !reviewedRecoveryHasPendingJournal(context)) operation()
+    }
 
     private data class CachedIndex(
         val revision: Long,
@@ -176,6 +196,8 @@ object DownloadIndex {
         storage: DownloadStorageKey,
     ): List<DownloadedSeries> {
         checkCurrent(appContext, expectedRevision, storage)
+        // Other entry points (e.g. a cached chapter list) may also request reconciliation.
+        if (reviewedRecovery || reviewedRecoveryHasPendingJournal(appContext)) return emptyList()
         // Reconciliation clears lookup caches without declaring a new external
         // mutation. User/worker mutations increment the revision separately.
         Downloads.invalidateCompletion(invalidateIndex = false)
