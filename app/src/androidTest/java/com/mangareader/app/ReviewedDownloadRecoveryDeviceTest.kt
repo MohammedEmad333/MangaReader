@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 class ReviewedDownloadRecoveryDeviceTest {
     @Test fun atomicPilotReadBackAndRollbackKeepPathAndMarkersUntouched() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val root = kotlin.io.path.createTempDirectory(context.cacheDir.toPath()).toFile()
+        val root = kotlin.io.path.createTempDirectory(context.cacheDir.canonicalFile.toPath()).toFile()
         try {
             val index = File(root, "downloads_index.json")
             val paths = File(root, "download_paths.json").apply { writeText("{}") }
@@ -48,7 +48,7 @@ class ReviewedDownloadRecoveryDeviceTest {
 
     @Test fun inspectionLeavesInterruptedAtomicSidecarInPlace() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val root = kotlin.io.path.createTempDirectory(context.cacheDir.toPath()).toFile()
+        val root = kotlin.io.path.createTempDirectory(context.cacheDir.canonicalFile.toPath()).toFile()
         try {
             val index = File(root, "downloads_index.json").apply { writeText("[]") }
             val scratch = File(root, "downloads_index.json.new").apply { writeText("partial") }
