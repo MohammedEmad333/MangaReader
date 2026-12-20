@@ -1,9 +1,6 @@
 package com.mangareader.app
 
 import android.content.Context
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 
 /** One downloaded chapter, as shown under its series. */
 data class DownloadedChapter(
@@ -46,9 +43,10 @@ data class DownloadedSeries(
  */
 object DownloadIndex {
 
-    private val revisionFlow = MutableStateFlow(0L)
-    internal val changes = revisionFlow.asStateFlow()
-    internal fun revision(): Long = revisionFlow.value
+    private val indexChanges = DownloadIndexChanges()
+    internal val changes = indexChanges.flow
+    internal fun revision(): Long = indexChanges.revision
+    internal fun displayTargets(from: Long, to: Long): Set<String>? = indexChanges.targets(from, to)
     private val reconcileLock = Any()
     @Volatile private var reviewedRecovery = false
 
@@ -93,10 +91,16 @@ object DownloadIndex {
      */
     @Synchronized
     fun record(context: Context, item: DownloadItem) {
-        invalidate()
-        if (item.seriesId.isBlank() || item.sourceId.isBlank() ||
-            item.chapterId.isBlank()
-        ) return
+        val changed = setOf(item.chapterId, DownloadAliases.resolve(context, item.chapterId))
+        try {
+            if (item.seriesId.isBlank() || item.sourceId.isBlank() || item.chapterId.isBlank()) return
+            recordCompletedChapter(context, item)
+        } finally {
+            invalidateChapters(changed)
+        }
+    }
+
+    private fun recordCompletedChapter(context: Context, item: DownloadItem) {
         // Keep the cover with the offline data as soon as the first chapter of
         // the series finishes. ensure() is idempotent, so later chapters reuse
         // the same file instead of fetching the image again.
@@ -112,8 +116,6 @@ object DownloadIndex {
         DownloadIndexStorage.update(context) { current ->
             current.filterNot { it.chapterId == item.chapterId } + record
         }
-        // A scan begun during the write must not publish the older record set.
-        invalidate()
     }
 
     // ---------- reading ----------
@@ -129,9 +131,15 @@ object DownloadIndex {
     @Volatile
     private var cached: CachedIndex? = null
 
-    fun invalidate() = badges.invalidate {
+    fun invalidate() = publishChange(null)
+
+    internal fun invalidateChapters(ids: Set<String>) {
+        if (ids.isNotEmpty()) publishChange(ids)
+    }
+
+    private fun publishChange(ids: Set<String>?) = badges.invalidate {
         cached = null
-        revisionFlow.update { it + 1 }
+        indexChanges.advance(ids)
     }
 
     /** Quickly display locally verified records without legacy recovery. */
@@ -251,14 +259,18 @@ object DownloadIndex {
     /** Deletes every downloaded chapter of a series, pages and cover included. */
     @Synchronized
     fun deleteSeries(context: Context, series: DownloadedSeries) {
-        invalidate()
-        val gone = series.chapters.map { it.chapterId }.toSet()
-        Downloads.deleteMany(context, gone)
-        DownloadCovers.delete(context, series.sourceId, series.seriesId)
-        DownloadIndexStorage.update(context) { records ->
-            records.filterNot { it.chapterId in gone }
+        val ids = series.chapters.map { it.chapterId }.filter { it.isNotBlank() }.toSet()
+        if (ids.isEmpty()) return
+        val changed = ids + ids.map { DownloadAliases.resolve(context, it) }
+        try {
+            val gone = Downloads.deleteChapterDirectories(context, ids)
+            if (gone == ids) DownloadCovers.delete(context, series.sourceId, series.seriesId)
+            DownloadIndexStorage.update(context) { records ->
+                records.filterNot { it.chapterId in gone }
+            }
+        } finally {
+            invalidateChapters(changed)
         }
-        invalidate()
     }
 }
 
