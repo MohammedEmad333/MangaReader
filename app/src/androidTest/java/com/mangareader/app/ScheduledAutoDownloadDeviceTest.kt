@@ -38,16 +38,19 @@ class ScheduledAutoDownloadDeviceTest {
             override suspend fun listSeries() = listOf(series)
             override suspend fun listChapters(series: Series) = listOf(old, cancelled, new)
             override suspend fun loadPages(chapter: Chapter): List<File> {
-                val dir = Downloads.dirFor(app, chapter.id).apply { mkdirs() }
+                val dir = Downloads.dirFor(app, chapter.id)
+                check(dir.isDirectory || dir.mkdirs()) { "Cannot create the synthetic chapter directory" }
                 val page = File(dir, "0000.png")
-                val bitmap = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+                val bitmap = Bitmap.createBitmap(120, 170, Bitmap.Config.ARGB_8888)
                 try {
                     bitmap.eraseColor(Color.BLUE)
                     page.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                 } finally {
                     bitmap.recycle()
                 }
+                check(isUsableReaderPage(page)) { "The synthetic page is not a usable image" }
                 Downloads.markComplete(app, chapter.id, 1)
+                check(inspectOfflineChapter(dir).isComplete) { "The synthetic chapter failed its on-disk integrity check" }
                 return listOf(page)
             }
         }
@@ -71,7 +74,17 @@ class ScheduledAutoDownloadDeviceTest {
             fun observe(vararg chapters: Chapter) = DownloadQueue.recordAutoDiscovery(app, entry, source, series, chapters.toList(), token)
             assertTrue(observe(old))
             assertFalse(DownloadQueue.isQueued(old.id))
-            assertFalse(DownloadQueue.recordAutoDiscovery(writeFailure, entry, source, series, listOf(old, cancelled), token))
+            // This wrapper intentionally makes its files directory unusable. StorageLocation
+            // memoizes the resolved directory for the whole process, not per Context.
+            // Verify the failed queue commit, then discard any cached wrapper directory
+            // so the real transfer uses the app's ordinary storage again.
+            val appBase = StorageLocation.base(app)
+            try {
+                assertFalse(DownloadQueue.recordAutoDiscovery(writeFailure, entry, source, series, listOf(old, cancelled), token))
+            } finally {
+                StorageLocation.invalidate()
+            }
+            assertEquals(appBase.canonicalFile, StorageLocation.base(app).canonicalFile)
             assertFalse(DownloadQueue.isQueued(cancelled.id))
             assertTrue(observe(old, cancelled))
             assertTrue(DownloadQueue.isQueued(cancelled.id))
@@ -106,7 +119,9 @@ class ScheduledAutoDownloadDeviceTest {
             assertTrue(DownloadQueue.isItemPaused(new.id))
             DownloadQueue.setItemPaused(app, new.id, false)
             assertEquals(AutoTransferResult.DONE, transfer())
-            assertTrue(Downloads.isComplete(app, new.id))
+            val failure = DownloadQueue.failed.firstOrNull { it.item.chapterId == new.id }
+            assertNull("Synthetic transfer failed: ${failure?.reason}", failure)
+            assertTrue("Published chapter must be readable from the queue's storage", Downloads.isComplete(app, new.id))
             assertFalse(DownloadQueue.isQueued(new.id))
             assertFalse(Downloads.isComplete(app, cancelled.id))
             assertFalse(Downloads.isComplete(app, old.id))
@@ -119,6 +134,7 @@ class ScheduledAutoDownloadDeviceTest {
             ChapterUpdateSchedulePrefs.setFrequency(app, formerSchedule)
             DownloadFormatPrefs.setSaveAsCbz(app, formerCbz)
             DownloadQueue.pruneAutoDownloads(app)
+            StorageLocation.invalidate()
             Downloads.delete(app, new.id)
             invalidDir.delete()
         }
