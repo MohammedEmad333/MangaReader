@@ -57,7 +57,12 @@ internal enum class SeriesOrigin { BROWSE, LIBRARY, HISTORY, GLOBAL_SEARCH, DOWN
 internal class GlobalResult(val source: Source, val series: List<Series>)
 
 /** The library series a migration is moving away from, while the picker is open. */
-internal class MigrateFrom(val seriesId: String, val sourceId: String, val title: String)
+internal class MigrateFrom(
+    val seriesId: String,
+    val sourceId: String,
+    val title: String,
+    val isAnime: Boolean = false,
+)
 
 /** Everything needed to jump straight back into a chapter from a history row. */
 internal class ResumeTarget(

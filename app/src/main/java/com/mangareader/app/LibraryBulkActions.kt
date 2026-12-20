@@ -143,7 +143,8 @@ internal suspend fun queueLibraryDownloads(
     return BulkDownloadResult(added, skipped)
 }
 
-internal suspend fun migrateLibrarySeries(
+// Anime keeps its pre-existing migration path. Manga uses the reviewed plan.
+internal suspend fun migrateAnimeLibrarySeries(
     context: Context,
     from: MigrateFrom,
     toSource: Source,

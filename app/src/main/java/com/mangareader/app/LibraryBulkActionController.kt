@@ -76,38 +76,37 @@ internal class LibraryBulkActionController(
         }
     }
 
-    fun migrate(
+    fun migrateAnime(
         from: MigrateFrom,
         toSource: Source,
         toSeries: Series
     ) {
         scope.launch {
-            val migrated = migrateLibrarySeries(
+            val migrated = migrateAnimeLibrarySeries(
                 context,
                 from,
                 toSource,
                 toSeries
             )
-            migrationState.clear()
-
             if (migrated) {
-                globalSearch.cancel()
-                globalSearch.open = false
-                browseState.series = null
-                seriesState.tagReturn = null
-                seriesState.active = null
-                browseState.clearSource()
-                appState.currentTab = 0
-                appState.libraryTick++
-
-                Toast.makeText(
-                    context,
-                    "Migrated to ${toSource.name}",
-                    Toast.LENGTH_SHORT
-                ).show()
+                finishMigration("Migrated to ${toSource.name}")
             } else {
+                migrationState.clear()
                 appState.error = "Couldn't migrate this series"
             }
         }
+    }
+
+    fun finishMigration(message: String) {
+        migrationState.clear()
+        globalSearch.cancel()
+        globalSearch.open = false
+        browseState.series = null
+        seriesState.tagReturn = null
+        seriesState.active = null
+        browseState.clearSource()
+        appState.currentTab = 0
+        appState.libraryTick++
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 }

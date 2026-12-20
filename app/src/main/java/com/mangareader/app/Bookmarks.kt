@@ -1,6 +1,7 @@
 package com.mangareader.app
 
 import android.content.Context
+import android.content.SharedPreferences
 
 /**
  * Per-chapter bookmarks, keyed by the same `chapterKeyOf(sourceId, chapter)`
@@ -28,9 +29,17 @@ object Bookmarks {
     private fun prefs(c: Context) =
         c.getSharedPreferences("manga_reader", Context.MODE_PRIVATE)
 
+    internal fun stageMigration(
+        context: Context,
+        editor: SharedPreferences.Editor,
+        rollback: SharedPreferences.Editor,
+        chapterKey: String,
+    ) = stageMigrationMark(prefs(context), editor, rollback, "bm:" + chapterKey)
+
     fun isBookmarked(context: Context, chapterKey: String): Boolean =
         prefs(context).getBoolean("bm:" + chapterKey, false)
 
+    @Synchronized
     fun setBookmarked(context: Context, chapterKey: String, value: Boolean) {
         // Removed rather than stored false. This pref file already holds a
         // library, categories, read flags and resume positions for a 3575-entry
@@ -43,6 +52,7 @@ object Bookmarks {
     }
 
     /** One edit for a whole selection, the same reason [ReadState.setReadBulk] exists. */
+    @Synchronized
     fun setBookmarkedBulk(
         context: Context,
         chapterKeys: Collection<String>,

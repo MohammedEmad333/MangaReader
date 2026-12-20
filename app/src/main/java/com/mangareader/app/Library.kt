@@ -1,6 +1,7 @@
 package com.mangareader.app
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -92,10 +93,43 @@ object Library {
         listRaw = text
     }
 
+    // Migration inspects every raw row, including collisions masked by the
+    // grid's normalized list, and retains unrelated rows and their stored fields.
+    internal fun migrationEntries(context: Context): List<LibraryEntry> {
+        val rows = JSONArray(prefs(context).getString(KEY, null) ?: "[]")
+        return (0 until rows.length()).map { LibraryEntry.fromJson(rows.getJSONObject(it)) }
+    }
+
+    internal fun stageMigration(
+        context: Context,
+        editor: SharedPreferences.Editor,
+        rollback: SharedPreferences.Editor,
+        origin: LibraryEntry,
+        destination: LibraryEntry,
+        removeOrigin: Boolean,
+    ) {
+        val prefs = prefs(context)
+        val rows = JSONArray(prefs.getString(KEY, null) ?: "[]")
+        val keep = JSONArray()
+        if (!contains(context, destination.sourceId, destination.seriesId)) {
+            keep.put(destination.copy(addedAt = System.currentTimeMillis()).toJson())
+        } else if (!removeOrigin) {
+            return
+        }
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            if (!removeOrigin || row.optString("seriesId") != origin.seriesId ||
+                row.optString("sourceId") != origin.sourceId
+            ) keep.put(row)
+        }
+        stageMigrationString(prefs, editor, rollback, KEY, keep.toString())
+    }
+
     fun contains(context: Context, sourceId: String, seriesId: String): Boolean =
         list(context).any { it.sourceId == sourceId && it.seriesId == seriesId }
 
     /** Reject cross-source ID collisions until bulk/category indexes are migrated. */
+    @Synchronized
     fun add(context: Context, entry: LibraryEntry) {
         val existing = list(context)
         check(!hasLibrarySourceCollision(existing, entry)) {
@@ -116,6 +150,7 @@ object Library {
      * serialisations. New entries keep their own order and land in front of
      * whatever was already there.
      */
+    @Synchronized
     fun mergeAll(context: Context, entries: List<LibraryEntry>) {
         if (entries.isEmpty()) return
         save(context, mergeLibraryWithoutSourceCollisions(list(context), entries))
@@ -132,6 +167,7 @@ object Library {
      * pointing at a loopback address, which an import from another device's
      * self-hosted source leaves behind and which can never load here.
      */
+    @Synchronized
     fun healCover(context: Context, sourceId: String, seriesId: String, cover: Any?) {
         // Series.cover is Any? — a URL string from an extension, a File from the
         // local folder — while an entry stores a String. This is the same
@@ -168,6 +204,7 @@ object Library {
      * `SeriesIndex.record` refuses one: this runs from a sweep, and rewriting
      * several thousand entries to store what they already say is pure cost.
      */
+    @Synchronized
     fun setCovers(context: Context, covers: Map<String, String>) {
         if (covers.isEmpty()) return
         var changed = false
@@ -190,6 +227,7 @@ object Library {
      * doing this a thousand times over is quadratic — the same reason
      * [mergeAll] exists.
      */
+    @Synchronized
     fun removeAll(context: Context, seriesIds: Set<String>) {
         if (seriesIds.isEmpty()) return
         val present = list(context)
@@ -207,6 +245,7 @@ object Library {
      * Backup-only removal: a missing favourite in one source must not delete
      * an unrelated saved series whose extension reuses the same series ID.
      */
+    @Synchronized
     fun removeAllScoped(
         context: Context,
         identities: Set<Pair<String, String>>,
@@ -229,6 +268,7 @@ object Library {
     }
 
     /** Removes the series and clears its category assignments. */
+    @Synchronized
     fun remove(context: Context, sourceId: String, seriesId: String) {
         val present = list(context)
         val kept = present.filterNot {
