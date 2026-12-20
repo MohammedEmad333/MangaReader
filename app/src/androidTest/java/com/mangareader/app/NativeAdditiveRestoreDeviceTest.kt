@@ -130,11 +130,14 @@ class NativeAdditiveRestoreDeviceTest {
             }
         }
         compose.onNodeWithText("Add missing library data").assertIsDisplayed()
+        compose.onNodeWithText("1 new category · 2 assignments to add").assertIsDisplayed()
         capture("preview")
         val content = compose.onNodeWithTag("native-additive-restore-content")
         content.performScrollToNode(hasText("Bookmarks"))
         compose.onNodeWithText("Bookmarks").assertIsOff()
+        compose.onNodeWithText("1 available if selected · 0 already here · 0 skipped").assertIsDisplayed()
         compose.onNodeWithText("Bookmarks").performClick()
+        compose.onNodeWithText("1 to add · 0 already here · 0 skipped").assertIsDisplayed()
         compose.onNodeWithText("Add selected data").performClick()
         compose.runOnIdle { assertEquals(NativeRestoreSelection(bookmarks = true), selected) }
         assertEquals(before, f.prefs.all)
