@@ -35,6 +35,21 @@ class DownloadDisplayUpdatesTest {
         assertSame(initial.last(), repaired.items.last())
     }
 
+    @Test fun selectedChapterOfMixedStorageReceivesItsExactPageCountAndSize() {
+        val loose = record("folder")
+        val archive = record("cbz")
+        val bytes = mapOf("folder" to 10L, "cbz" to 80L)
+        val start = groupDownloadedRecordsWithEvidence(listOf(loose)) { IndexedChapterInspection(true, 10L, 4) }
+        val rows = checkNotNull(DownloadDisplayRows.fromAudit(start, listOf(loose, archive), bytes::get))
+        val changed = rows.update(setOf("cbz"), listOf(loose, archive)) { id ->
+            assertEquals("cbz", id)
+            IndexedChapterInspection(true, 80L, 18)
+        }
+        assertEquals(listOf(4, 18), changed.items.single().chapters.map { it.pageCount })
+        assertEquals(listOf(10L, 80L), changed.items.single().chapters.map { it.sizeBytes })
+        assertEquals(90L, changed.items.single().sizeBytes)
+    }
+
     @Test fun deletionSubtractsExactBytesAndDropsEmptySeriesWithoutInspectingOtherFolders() {
         val first = record("one", cover = "discarded-cover")
         val last = record("two", cover = "surviving-cover")
