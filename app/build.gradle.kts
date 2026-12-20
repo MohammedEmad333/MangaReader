@@ -34,8 +34,8 @@ android {
         // versionCode has to keep increasing or Android refuses the APK as an
         // upgrade - the installed build is replaced in place, so a repeat or a
         // decrease silently leaves the old one on the phone.
-        versionCode = 349
-        versionName = "0.349"
+        versionCode = 351
+        versionName = "0.351"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // User-visible diagnostics (e.g. the cover-failure overlay that tells
         // a 403 from a missing cover). Separate from BuildConfig.DEBUG so the

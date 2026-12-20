@@ -130,44 +130,11 @@ internal fun DataSettingsDialogs(
     }
 
     if (pendingRestore != null && restoreVerification != null) {
-        AlertDialog(
-            onDismissRequest = onDismissRestore,
-            title = { Text("Restore this backup?") },
-            text = {
-                Text(
-                    (if (restoreVerification.protection == BackupProtection.NONE) {
-                        "WARNING: this backup is not encrypted. Anyone who had a copy of " +
-                            "this file could read its saved source logins and settings. " +
-                            "Restore it only if you trust where it came from, and delete " +
-                            "unprotected copies afterwards.\n\n"
-                    } else "") +
-                    "Backup verified (read-only).\n" +
-                        "Protection: ${restoreVerification.protection.label()}\n" +
-                        "Created by Yomu: ${restoreVerification.appVersion.ifBlank { "unknown" }}\n" +
-                        "Preference stores: ${restoreVerification.storeCount}\n" +
-                        "Settings: ${restoreVerification.settingCount}\n" +
-                        "Size: ${restoreVerification.byteCount} bytes\n" +
-                        "Fingerprint: ${restoreVerification.fingerprint.take(12)}…\n\n" +
-                        (restoreImpact?.let {
-                            "Estimated changes in ${it.storesReplaced} backup stores:\n" +
-                                "${it.settingsAdded} new settings, ${it.settingsChanged} changed, " +
-                                "${it.settingsRemoved} removed, ${it.settingsUnchanged} unchanged.\n\n"
-                        } ?: "") +
-                        "Confirming will REPLACE your library, categories, history, " +
-                        "read marks and source settings. Downloads stay on disk. " +
-                        "The file is checked again before any settings are replaced.",
-                )
-            },
-            confirmButton = {
-                Button(onClick = { onConfirmRestore(pendingRestore) }) {
-                    Text("Restore")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissRestore) {
-                    Text("Cancel")
-                }
-            },
+        NativeBackupReplacementDialog(
+            restoreVerification = restoreVerification,
+            restoreImpact = restoreImpact,
+            onDismissRestore = onDismissRestore,
+            onConfirmRestore = { onConfirmRestore(pendingRestore) },
         )
     }
 
@@ -222,3 +189,52 @@ internal fun BackupProtection.label(): String = when (this) {
     BackupProtection.DEVICE -> "encrypted with this device's key"
 }
 
+
+/** The existing full-replacement warning and confirmation, separate from Add. */
+@Composable
+internal fun NativeBackupReplacementDialog(
+    restoreVerification: BackupVerificationReport,
+    restoreImpact: BackupRestoreImpact?,
+    onDismissRestore: () -> Unit,
+    onConfirmRestore: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismissRestore,
+        title = { Text("Restore this backup?") },
+        text = {
+            Text(
+                (if (restoreVerification.protection == BackupProtection.NONE) {
+                    "WARNING: this backup is not encrypted. Anyone who had a copy of " +
+                        "this file could read its saved source logins and settings. " +
+                        "Restore it only if you trust where it came from, and delete " +
+                        "unprotected copies afterwards.\n\n"
+                } else "") +
+                "Backup verified (read-only).\n" +
+                    "Protection: ${restoreVerification.protection.label()}\n" +
+                    "Created by Yomu: ${restoreVerification.appVersion.ifBlank { "unknown" }}\n" +
+                    "Preference stores: ${restoreVerification.storeCount}\n" +
+                    "Settings: ${restoreVerification.settingCount}\n" +
+                    "Size: ${restoreVerification.byteCount} bytes\n" +
+                    "Fingerprint: ${restoreVerification.fingerprint.take(12)}…\n\n" +
+                    (restoreImpact?.let {
+                        "Estimated changes in ${it.storesReplaced} backup stores:\n" +
+                            "${it.settingsAdded} new settings, ${it.settingsChanged} changed, " +
+                            "${it.settingsRemoved} removed, ${it.settingsUnchanged} unchanged.\n\n"
+                    } ?: "") +
+                    "Confirming will REPLACE your library, categories, history, " +
+                    "read marks and source settings. Downloads stay on disk. " +
+                    "The file is checked again before any settings are replaced.",
+            )
+        },
+        confirmButton = {
+            Button(onClick = { onConfirmRestore() }) {
+                Text("Restore")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismissRestore) {
+                Text("Cancel")
+            }
+        },
+    )
+}

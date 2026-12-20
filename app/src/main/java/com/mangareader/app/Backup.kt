@@ -277,7 +277,33 @@ internal object Backup {
      * The final restore revalidates the complete file and its fingerprint.
      */
     fun previewFrom(context: Context, uri: Uri, password: CharArray? = null): Result<BackupRestorePreview> = runCatching {
+        replacementPreview(context, openFrom(context, uri, password))
+    }
+
+    fun previewRestoreModesFrom(context: Context, uri: Uri, password: CharArray? = null): Result<NativeRestoreModesPreview> = runCatching {
         val verified = openFrom(context, uri, password)
+        val replacement = replacementPreview(context, verified)
+        val additive = runCatching { previewNativeAdditiveRestore(context, verified.stores.getValue(APP_PREFS)) }
+            .getOrNull()
+        NativeRestoreModesPreview(replacement, additive)
+    }
+
+    fun addMissingFrom(
+        context: Context,
+        uri: Uri,
+        expected: BackupVerificationReport,
+        reviewed: NativeAdditiveRestorePlan,
+        selection: NativeRestoreSelection,
+        password: CharArray? = null,
+    ): Result<NativeRestoreApplied> = runCatching {
+        val verified = openFrom(context, uri, password)
+        require(verified.report.fingerprint == expected.fingerprint && verified.report.protection == expected.protection) {
+            "The backup file changed since verification. Review it again before adding anything."
+        }
+        applyNativeAdditiveRestore(context, verified.stores.getValue(APP_PREFS), reviewed, selection)
+    }
+
+    private fun replacementPreview(context: Context, verified: ValidatedYomuBackup): BackupRestorePreview {
         val localState = verified.stores.keys.associateWith { name ->
             context.applicationContext
                 .getSharedPreferences(name, Context.MODE_PRIVATE).all.toMap()
@@ -291,7 +317,7 @@ internal object Backup {
         val impactArchive = verified.stores.mapValues { (name, entries) ->
             withoutDeviceLocalPreferences(name, entries)
         }
-        BackupRestorePreview(
+        return BackupRestorePreview(
             report = verified.report,
             impact = calculateBackupRestoreImpact(impactArchive, current),
             currentStateFingerprint = backupLocalStateFingerprint(localState),
