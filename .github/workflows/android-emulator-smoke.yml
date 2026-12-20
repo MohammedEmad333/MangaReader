@@ -133,6 +133,7 @@ jobs:
             adb pull /data/local/tmp/yomu-downloads-saved-chapter-reader.png smoke-results/downloads-saved-chapter-reader.png
             adb pull /data/local/tmp/yomu-downloads-saved-delete-selection.png smoke-results/downloads-saved-delete-selection.png
             adb pull /data/local/tmp/yomu-downloads-saved-delete-confirmation.png smoke-results/downloads-saved-delete-confirmation.png
+            adb pull /data/local/tmp/yomu-downloads-scheduled-settings.png smoke-results/downloads-scheduled-settings.png
 
       - name: Upload Android instrumentation reports
         if: always()
