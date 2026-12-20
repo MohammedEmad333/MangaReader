@@ -51,7 +51,8 @@ internal fun YomuAppHost() {
     // Once the IO snapshot has restored it, resume exactly the same work the
     // old MainActivity.onCreate path resumed.
     LaunchedEffect(startup) {
-        if (DownloadQueue.items.isNotEmpty() && !DownloadQueue.paused) {
+        ScheduledAutoDownloads.settingsChanged(context)
+        if (DownloadQueue.hasManualItems() && !DownloadQueue.paused) {
             DownloadService.start(context)
         }
     }

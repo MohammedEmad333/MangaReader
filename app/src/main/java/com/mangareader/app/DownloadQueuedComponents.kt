@@ -80,7 +80,9 @@ internal fun DownloadQueuedRow(
     progress: DownloadQueue.DownloadProgress?,
     scope: CoroutineScope,
 ) {
-    val status = downloadQueueStatus(
+    val status = if (item.isScheduledAutoDownload() && !isActive && !queuePaused && !itemPaused) {
+        if (!scheduledDownloadNetworkAllowed(context)) "Waiting for Wi-Fi" else "Scheduled"
+    } else downloadQueueStatus(
         isActive = isActive,
         isNext = isNext,
         itemPaused = itemPaused,

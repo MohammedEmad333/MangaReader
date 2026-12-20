@@ -95,6 +95,103 @@ object DownloadQueue {
         private set
 
     private var restored = false
+    private var autoCheckpoints = emptyMap<String, AutoDownloadCheckpoint>()
+
+    // Both Android runners live in the app process. Never let them race for
+    // the same files, progress state, or active row.
+    internal val transferLock = kotlinx.coroutines.sync.Mutex()
+    @Volatile internal var manualTransferRequested = false
+
+    /** Write new candidates and the observation that found them in one commit. */
+    @Synchronized
+    internal fun recordAutoDiscovery(
+        context: Context,
+        entry: LibraryEntry,
+        source: Source,
+        series: Series,
+        chapters: List<Chapter>,
+        token: String,
+    ): Boolean {
+        restore(context)
+        if (!source.supportsDownload || source.isAnime || source.id != entry.sourceId || series.id != entry.seriesId ||
+            AutoDownloadPrefs.scheduledToken(context, entry.sourceId, entry.seriesId) != token ||
+            !Library.contains(context, entry.sourceId, entry.seriesId)) return true
+        val key = AutoDownloadPrefs.key(entry.sourceId, entry.seriesId)
+        val plan = planAutoDownloadDiscovery(
+            autoCheckpoints[key], token, chapters, AutoDownloadPrefs.limit(context).value,
+        ) ?: return true
+        if (plan.checkpoint == autoCheckpoints[key]) return true
+        val knownFailures = failed.mapTo(HashSet()) { it.item.chapterId }
+        val fresh = seriesDownloadItems(series, source, plan.candidates)
+            .filterNot { it.chapterId in knownFailures }
+        val added = eligibleNewDownloadItems(items, fresh) { Downloads.isComplete(context, it) }
+            .map { it.copy(saveAsCbz = DownloadFormatPrefs.saveAsCbz(context), scheduledToken = token) }
+        val nextItems = items + added
+        val nextCheckpoints = autoCheckpoints + (key to plan.checkpoint)
+        if (!DownloadQueueStore.save(context, nextItems, failed, paused, pausedIds, nextCheckpoints, confirmCommit = true)) {
+            return false
+        }
+        autoCheckpoints = nextCheckpoints
+        items = nextItems
+        return true
+    }
+
+    /** Remove revoked or deleted-title work, without touching manual downloads. */
+    @Synchronized
+    internal fun pruneAutoDownloads(context: Context): Boolean {
+        restore(context)
+        val valid = Library.list(context).mapNotNull { entry ->
+            AutoDownloadPrefs.scheduledToken(context, entry.sourceId, entry.seriesId)?.let { token ->
+                AutoDownloadPrefs.key(entry.sourceId, entry.seriesId) to token
+            }
+        }.toMap()
+        val nextCheckpoints = autoCheckpoints.filter { (key, value) -> valid[key] == value.token }
+        val nextItems = items.filter {
+            !it.isScheduledAutoDownload() || valid[AutoDownloadPrefs.key(it.sourceId, it.seriesId)] == it.scheduledToken
+        }
+        if (nextItems == items && nextCheckpoints == autoCheckpoints) return true
+        val ids = nextItems.mapTo(HashSet()) { it.chapterId }
+        val nextPauses = pausedIds.intersect(ids)
+        if (!DownloadQueueStore.save(context, nextItems, failed, paused, nextPauses, nextCheckpoints, confirmCommit = true)) return false
+        autoCheckpoints = nextCheckpoints
+        items = nextItems
+        pausedIds = nextPauses
+        progress = progress.filterKeys { it in ids }
+        return true
+    }
+
+    @Synchronized
+    internal fun stillEligibleAuto(context: Context, item: DownloadItem): Boolean =
+        !paused && item.chapterId !in pausedIds && item in items &&
+            AutoDownloadPrefs.scheduledToken(context, item.sourceId, item.seriesId) == item.scheduledToken &&
+            Library.contains(context, item.sourceId, item.seriesId)
+
+    /** Do not overwrite a cancel or a replacement made while the download was stopping. */
+    @Synchronized
+    internal fun finishAuto(context: Context, item: DownloadItem, failure: String?) {
+        if (item !in items || paused || item.chapterId in pausedIds) return
+        val next = items.filterNot { it.chapterId == item.chapterId }
+        val nextFailures = if (failure == null) failed else listOf(FailedDownload(item, failure)) +
+            failed.filterNot { it.item.chapterId == item.chapterId }
+        val nextPauses = pausedIds - item.chapterId
+        if (!DownloadQueueStore.save(context, next, nextFailures, paused, nextPauses, autoCheckpoints, confirmCommit = true)) return
+        items = next
+        failed = nextFailures
+        pausedIds = nextPauses
+        progress = progress - item.chapterId
+        tick++
+    }
+
+    @Synchronized
+    internal fun autoHead(): DownloadItem? = if (paused) null else items.firstOrNull {
+        it.isScheduledAutoDownload() && it.chapterId !in pausedIds
+    }
+
+    internal fun manualHead(): DownloadItem? = items.firstOrNull {
+        !it.isScheduledAutoDownload() && it.chapterId !in pausedIds
+    }
+
+    internal fun hasManualItems() = items.any { !it.isScheduledAutoDownload() }
 
     // ---------- queue edits (UI side) ----------
 
@@ -206,6 +303,7 @@ object DownloadQueue {
         save(context)
     }
 
+    @Synchronized
     fun setPaused(context: Context, value: Boolean) {
         if (paused == value) return
         paused = value
@@ -235,6 +333,7 @@ object DownloadQueue {
      * case where holds are the ONLY thing stopping the queue, where "resume"
      * has no other possible meaning.
      */
+    @Synchronized
     fun clearItemPauses(context: Context) {
         if (pausedIds.isEmpty()) return
         pausedIds = emptySet()
@@ -335,6 +434,7 @@ object DownloadQueue {
             failed = failed,
             paused = paused,
             pausedIds = pausedIds,
+            autoCheckpoints = autoCheckpoints,
         )
     }
 
@@ -350,6 +450,7 @@ object DownloadQueue {
         if (restored) return
         restored = true
         DownloadQueueStore.restore(context)?.let { snapshot ->
+            autoCheckpoints = snapshot.autoCheckpoints
             paused = snapshot.paused
             items = snapshot.items
             // Drop pause flags for chapters no longer in the restored queue.

@@ -16,6 +16,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Downloads queued chapters in the background.
@@ -150,6 +151,11 @@ class DownloadService : Service() {
             }
         }
 
+        ScheduledAutoDownloads.kick(this)
+        if (!DownloadQueue.hasManualItems() && worker?.isActive != true) {
+            stopEverything()
+            return START_NOT_STICKY
+        }
         ensureWorker()
         // Sticky so a process kill under memory pressure brings the service back;
         // the queue itself was already restored from disk in onCreate, so the
@@ -172,7 +178,8 @@ class DownloadService : Service() {
             var wasPaused = false
             try {
                 while (isActive) {
-                    if (DownloadQueue.paused || DownloadQueue.allItemsPaused()) {
+                    if (!DownloadQueue.hasManualItems()) break
+                    if (DownloadQueue.paused || DownloadQueue.manualHead() == null) {
                         // Only on the transition: this loop spins every second or
                         // so, and neither re-posting the notification nor holding
                         // the CPU awake is worth anything while nothing is being
@@ -195,8 +202,18 @@ class DownloadService : Service() {
                         foreground.acquireWakeLock()
                         foreground.notifyNow()
                     }
-                    val item = DownloadQueue.head() ?: break
-                    val job = launch { runItem(item) }
+                    val queued = DownloadQueue.manualHead() ?: break
+                    val job = launch {
+                        DownloadQueue.manualTransferRequested = true
+                        try {
+                            DownloadQueue.transferLock.withLock {
+                                // The row can be paused, cancelled or reordered while we wait.
+                                if (!DownloadQueue.paused && DownloadQueue.manualHead() == queued) runItem(queued)
+                            }
+                        } finally {
+                            DownloadQueue.manualTransferRequested = false
+                        }
+                    }
                     itemJob = job
                     job.join()
                     itemJob = null

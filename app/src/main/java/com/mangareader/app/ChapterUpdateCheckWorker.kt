@@ -29,6 +29,8 @@ class ChapterUpdateCheckWorker(
         if (ChapterUpdateSchedulePrefs.frequency(context) == ChapterUpdateFrequency.OFF)
             return@withContext ListenableWorker.Result.success()
         if (LibraryRefresh.running) return@withContext ListenableWorker.Result.success()
+        if (!DownloadQueue.pruneAutoDownloads(context)) return@withContext Result.retry()
+        ScheduledAutoDownloads.kick(context)
         val library = Library.list(context)
         if (library.isEmpty()) return@withContext ListenableWorker.Result.success()
         val prefs = context.getSharedPreferences("manga_reader", Context.MODE_PRIVATE)
@@ -74,6 +76,7 @@ class ChapterUpdateCheckWorker(
                 if (source == null) {
                     unavailable++
                 } else {
+                    val token = AutoDownloadPrefs.scheduledToken(context, entry.sourceId, entry.seriesId)
                     val series = source.restoreSeries(entry.seriesId, entry.title)
                     if (series == null) {
                         failed++
@@ -82,6 +85,12 @@ class ChapterUpdateCheckWorker(
                         if (chapters.isEmpty()) {
                             failed++
                         } else {
+                            if (token != null && !DownloadQueue.recordAutoDiscovery(context, entry, source, series, chapters, token)) {
+                                // Leave this entry at the cursor and retry the atomic admission.
+                                cancelled = true
+                                return@withContext Result.retry()
+                            }
+                            if (token != null) ScheduledAutoDownloads.kick(context)
                             val previous = ChapterCache.load(context, entry.sourceId, entry.seriesId)
                             val fresh = ChapterUpdateDetector.newlyAvailable(previous, chapters)
                             if (fresh.isNotEmpty()) {

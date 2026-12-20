@@ -65,6 +65,11 @@ class App : Application(), ImageLoaderFactory {
         // Recover schedules after restoring preferences without resetting existing work.
         thread(name = "chapter-updates-schedule", isDaemon = true) {
             runCatching { ChapterUpdateScheduler.schedule(this, preserveExisting = true) }
+            if (AutoDownloadPrefs.scheduledEnabled(this)) {
+                runCatching {
+                    if (DownloadQueue.pruneAutoDownloads(this)) ScheduledAutoDownloads.kick(this)
+                }
+            }
         }
 
         ContextCompat.registerReceiver(

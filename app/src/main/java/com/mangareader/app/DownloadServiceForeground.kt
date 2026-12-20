@@ -82,8 +82,8 @@ internal class DownloadServiceForeground(
     }
 
     private fun buildNotification(): Notification {
-        val remaining = DownloadQueue.items.size
-        val current = DownloadQueue.head()
+        val remaining = DownloadQueue.items.count { !it.isScheduledAutoDownload() }
+        val current = DownloadQueue.manualHead()
         val progress = current?.let { DownloadQueue.progress[it.chapterId] }
         val percent = progress?.percent
         val isPaused = DownloadQueue.paused

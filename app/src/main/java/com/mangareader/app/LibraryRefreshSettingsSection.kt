@@ -92,6 +92,7 @@ internal fun LibraryRefreshSettingsSection() {
         modifier = Modifier.clickable {
             scheduleFrequency = scheduleFrequency.next()
             ChapterUpdateSchedulePrefs.setFrequency(context, scheduleFrequency)
+            ScheduledAutoDownloads.settingsChanged(context)
             ChapterUpdateScheduler.schedule(context)
         },
     )

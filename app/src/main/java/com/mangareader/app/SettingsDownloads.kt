@@ -26,6 +26,8 @@ internal fun DownloadSettings(onOpenDownloadQueue: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var scheduledAutoDownloads by remember { mutableStateOf(AutoDownloadPrefs.scheduledEnabled(context)) }
+    val chapterCheckFrequency = ChapterUpdateSchedulePrefs.frequency(context)
     var autoDownloadWifiOnly by remember {
         mutableStateOf(AutoDownloadPrefs.wifiOnly(context))
     }
@@ -37,6 +39,7 @@ internal fun DownloadSettings(onOpenDownloadQueue: () -> Unit) {
 
     val queued = DownloadQueue.items.size
     val failed = DownloadQueue.failed.size
+    val scheduled = DownloadQueue.items.count { it.isScheduledAutoDownload() }
 
     SettingsColumn {
         SectionHeader("Queue")
@@ -47,20 +50,39 @@ internal fun DownloadSettings(onOpenDownloadQueue: () -> Unit) {
                 failed > 0 -> "$failed failed"
                 queued == 0 -> "Nothing queued"
                 DownloadQueue.paused -> "$queued waiting · paused"
-                queued == 1 -> "1 chapter downloading"
-                else -> "$queued chapters · downloading"
+                scheduled == queued && DownloadQueue.activeId == null -> "$scheduled scheduled"
+                queued == 1 && DownloadQueue.activeId != null -> "1 chapter downloading"
+                queued == 1 -> "1 chapter queued"
+                else -> "$queued chapters queued"
             },
             onClick = onOpenDownloadQueue,
         )
 
         SectionHeader("Automatic downloads")
         PrefSwitchRow(
+            title = "Download after scheduled checks",
+            checked = scheduledAutoDownloads,
+            summary = if (chapterCheckFrequency == ChapterUpdateFrequency.OFF) {
+                "Set a chapter check frequency in Library settings to use this."
+            } else {
+                "Saves new manga chapters in the background for titles you've opted in."
+            },
+            onChange = { value ->
+                scheduledAutoDownloads = value
+                AutoDownloadPrefs.setScheduledEnabled(context, value)
+                ScheduledAutoDownloads.settingsChanged(context)
+            },
+        )
+        PrefNote("The first check sets a baseline without saving older chapters. " +
+            "Android may delay checks, and force-stopping Yomu stops background work until you open it again.")
+        PrefSwitchRow(
             title = "Wi-Fi only",
             checked = autoDownloadWifiOnly,
-            summary = "Applies to per-series auto-download when library refresh finds new chapters.",
+            summary = "Scheduled downloads wait for unmetered Wi-Fi when this is on.",
             onChange = { value ->
                 autoDownloadWifiOnly = value
                 AutoDownloadPrefs.setWifiOnly(context, value)
+                if (scheduledAutoDownloads) ScheduledAutoDownloads.settingsChanged(context, networkChanged = true)
             },
         )
         SettingsActionCard(
@@ -73,8 +95,7 @@ internal fun DownloadSettings(onOpenDownloadQueue: () -> Unit) {
             },
         )
         PrefNote(
-            "Auto-download is enabled per series from its ⋮ menu. The first refresh " +
-                "after enabling establishes a baseline and never downloads the old backlog."
+            "Opt in to automatic downloads from a manga title’s ⋮ menu."
         )
 
         SectionHeader("Format")
