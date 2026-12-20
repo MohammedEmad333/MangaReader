@@ -193,7 +193,7 @@ internal fun commitMangaMigration(
     reviewed: MangaMigrationPlan,
     mode: MangaMigrationMode,
 ): MangaMigrationResult {
-    val result = withMigrationStoreLocks {
+    val result = withLibraryProgressLocks {
         val current = migrationPreview(context, from, listings)
         when {
             current !is MangaMigrationPreview.Ready -> MangaMigrationResult.ReviewAgain(current)
@@ -216,7 +216,7 @@ internal fun commitMangaMigration(
 
 // Library removal already calls Categories, so acquire those monitors in the
 // same order. No network or derived index work while these are held.
-private inline fun <T> withMigrationStoreLocks(block: () -> T): T = synchronized(Library) {
+internal inline fun <T> withLibraryProgressLocks(block: () -> T): T = synchronized(Library) {
     synchronized(Categories) {
         synchronized(ReadState) { synchronized(Bookmarks, block) }
     }

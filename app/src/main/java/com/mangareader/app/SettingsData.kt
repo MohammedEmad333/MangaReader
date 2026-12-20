@@ -96,6 +96,9 @@ internal fun DataSettings() {
     var pendingRestore by remember { mutableStateOf<Uri?>(null) }
     var verifiedRestore by remember { mutableStateOf<BackupVerificationReport?>(null) }
     var restoreImpact by remember { mutableStateOf<BackupRestoreImpact?>(null) }
+    var additiveRestore by remember { mutableStateOf<NativeAdditiveRestorePlan?>(null) }
+    var showReplaceConfirmation by remember { mutableStateOf(false) }
+    var recreateAfterMessage by remember { mutableStateOf(false) }
     var currentRestoreFingerprint by remember { mutableStateOf<String?>(null) }
     var showBackupArchiveAudit by remember { mutableStateOf(false) }
     // Backup passwords live only in memory, as CharArrays wiped after use.
@@ -152,23 +155,32 @@ internal fun DataSettings() {
         }
     }
 
-    fun previewRestore(uri: Uri, password: CharArray? = null) {
+    fun dismissRestore() {
+        pendingRestore = null
         verifiedRestore = null
         restoreImpact = null
+        additiveRestore = null
         currentRestoreFingerprint = null
+        showReplaceConfirmation = false
+        clearRestorePassword()
+    }
+
+    fun previewRestore(uri: Uri, password: CharArray? = null) {
+        dismissRestore()
         pendingRestore = uri
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { Backup.previewFrom(context, uri, password) }
+            val result = withContext(Dispatchers.IO) { Backup.previewRestoreModesFrom(context, uri, password) }
             busy = false
             result.fold(
                 onSuccess = {
                     restorePassword = password
                     restorePasswordFor = null
                     restorePasswordError = null
-                    verifiedRestore = it.report
-                    restoreImpact = it.impact
-                    currentRestoreFingerprint = it.currentStateFingerprint
+                    verifiedRestore = it.replace.report
+                    restoreImpact = it.replace.impact
+                    currentRestoreFingerprint = it.replace.currentStateFingerprint
+                    additiveRestore = it.add
                 },
                 onFailure = {
                     pendingRestore = null
@@ -368,6 +380,43 @@ internal fun DataSettings() {
         )
     }
 
+    val addUri = pendingRestore
+    val addReport = verifiedRestore
+    if (addUri != null && addReport != null && !showReplaceConfirmation) {
+        NativeAdditiveRestoreDialog(
+            report = addReport,
+            plan = additiveRestore,
+            onDismiss = ::dismissRestore,
+            onReplace = { showReplaceConfirmation = true },
+            onAdd = add@{ selection ->
+                val reviewed = additiveRestore ?: return@add
+                val password = restorePassword
+                restorePassword = null
+                dismissRestore()
+                busy = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        try {
+                            Backup.addMissingFrom(context, addUri, addReport, reviewed, selection, password)
+                        } finally {
+                            password?.fill('\u0000')
+                        }
+                    }
+                    busy = false
+                    result.fold(
+                        onSuccess = {
+                            recreateAfterMessage = true
+                            message = it.message()
+                        },
+                        onFailure = {
+                            message = "Add-only restore failed: " + (it.message ?: "Review the backup again.")
+                        },
+                    )
+                }
+            },
+        )
+    }
+
     DataSettingsDialogs(
         askAccess = askAccess,
         onDismissAccess = { askAccess = false },
@@ -438,23 +487,25 @@ internal fun DataSettings() {
             }
         },
         message = message,
-        onDismissMessage = { message = null },
-        pendingRestore = if (verifiedRestore != null) pendingRestore else null,
+        onDismissMessage = {
+            message = null
+            if (recreateAfterMessage) {
+                recreateAfterMessage = false
+                (context as? ComponentActivity)?.recreate()
+            }
+        },
+        pendingRestore = if (showReplaceConfirmation && verifiedRestore != null) pendingRestore else null,
         restoreVerification = verifiedRestore,
         restoreImpact = restoreImpact,
-        onDismissRestore = {
-            pendingRestore = null
-            verifiedRestore = null
-            restoreImpact = null
-            currentRestoreFingerprint = null
-            clearRestorePassword()
-        },
+        onDismissRestore = ::dismissRestore,
         onConfirmRestore = { restoreUri ->
             pendingRestore = null
             val fingerprint = verifiedRestore?.fingerprint
             val localFingerprint = currentRestoreFingerprint
             verifiedRestore = null
             restoreImpact = null
+            additiveRestore = null
+            showReplaceConfirmation = false
             currentRestoreFingerprint = null
             val password = restorePassword
             restorePassword = null
