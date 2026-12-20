@@ -144,7 +144,7 @@ internal object DownloadIndexBuilder {
             }
         }
 
-        return groupDownloadedRecords((live + recovered).distinctBy { it.chapterId }, scan::sizeOf)
+        return groupDownloadedRecordsWithEvidence((live + recovered).distinctBy { it.chapterId }, scan::detailsOf)
     }
 
     fun clearRecovery(context: Context) {

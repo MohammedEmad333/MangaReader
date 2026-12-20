@@ -5,7 +5,9 @@ import android.content.Context
 /** One downloaded chapter, as shown under its series. */
 data class DownloadedChapter(
     val chapterId: String,
-    val name: String
+    val name: String,
+    val pageCount: Int? = null,
+    val sizeBytes: Long? = null,
 )
 
 /** A series with at least one fully downloaded chapter. */
@@ -150,7 +152,7 @@ object DownloadIndex {
         val records = DownloadIndexStorage.readForRecovery(context.applicationContext)
         scan.phase("Checking indexed chapters", indexedChapterIds(records).size)
         val valid = verifiedIndexedDownloadRecords(records, scan::isComplete).distinctBy { it.chapterId }
-        return groupDownloadedRecords(valid, scan::sizeOf)
+        return groupDownloadedRecordsWithEvidence(valid, scan::detailsOf)
     }
 
     /**

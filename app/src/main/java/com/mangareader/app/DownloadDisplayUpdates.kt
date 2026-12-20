@@ -37,7 +37,7 @@ internal class DownloadDisplayRows private constructor(
     private val chapters: Map<String, Chapter>,
     private val unverified: Set<String>,
 ) {
-    private data class Chapter(val record: DownloadIndexRecord, val bytes: Long)
+    private data class Chapter(val record: DownloadIndexRecord, val evidence: IndexedChapterInspection)
     val unverifiedCount: Int get() = unverified.size
 
     fun update(
@@ -54,7 +54,7 @@ internal class DownloadDisplayRows private constructor(
             val record = changed[id] ?: continue
             val evidence = inspect(id)
             if (evidence.complete) {
-                next[id] = Chapter(record, evidence.bytes)
+                next[id] = Chapter(record, evidence)
                 affected += record.seriesKey()
             }
         }
@@ -68,7 +68,7 @@ internal class DownloadDisplayRows private constructor(
         }
         for (id in targets) next[id]?.record?.let { groups.getValue(it.seriesKey()).add(id) }
         val replacements = groups.mapNotNull { (key, ids) ->
-            groupDownloadedRecords(ids.map { next.getValue(it).record }) { next.getValue(it).bytes }
+            groupDownloadedRecordsWithEvidence(ids.map { next.getValue(it).record }) { next.getValue(it).evidence }
                 .singleOrNull()?.let { key to it }
         }.toMap(linkedMapOf())
         val updated = items.mapNotNull { item ->
@@ -93,7 +93,8 @@ internal class DownloadDisplayRows private constructor(
                 val id = chapter.chapterId
                 val record = indexed[id] ?: return null
                 if (record.seriesKey() != (item.sourceId to item.seriesId)) return null
-                chapters[id] = Chapter(record, measuredBytes(id) ?: return null)
+                val bytes = measuredBytes(id) ?: return null
+                chapters[id] = Chapter(record, IndexedChapterInspection(true, bytes, chapter.pageCount))
             }
             return DownloadDisplayRows(items, chapters, indexed.keys - chapters.keys)
         }

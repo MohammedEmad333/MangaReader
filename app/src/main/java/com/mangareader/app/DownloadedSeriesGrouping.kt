@@ -13,19 +13,28 @@ internal fun verifiedIndexedDownloadRecords(
 internal fun groupDownloadedRecords(
     records: List<DownloadIndexRecord>,
     sizeOf: (String) -> Long,
+): List<DownloadedSeries> = groupDownloadedRecordsWithEvidence(records) { id ->
+    IndexedChapterInspection(true, sizeOf(id))
+}
+
+internal fun groupDownloadedRecordsWithEvidence(
+    records: List<DownloadIndexRecord>,
+    inspectionOf: (String) -> IndexedChapterInspection,
 ): List<DownloadedSeries> = records
     .groupBy { it.sourceId to it.seriesId }
     .map { (identity, sameSeries) ->
         val first = sameSeries.first()
+        val chapters = sameSeries.map { record ->
+            val inspection = inspectionOf(record.chapterId)
+            DownloadedChapter(record.chapterId, record.chapterName, inspection.pageCount, inspection.bytes)
+        }
         DownloadedSeries(
             sourceId = identity.first,
             seriesId = identity.second,
             title = first.title.ifBlank { "Unknown series" },
             cover = sameSeries.firstOrNull { it.cover.isNotBlank() }?.cover ?: "",
-            chapters = sameSeries.map {
-                DownloadedChapter(it.chapterId, it.chapterName)
-            },
-            sizeBytes = sameSeries.sumOf { sizeOf(it.chapterId) },
+            chapters = chapters,
+            sizeBytes = chapters.sumOf { it.sizeBytes ?: 0L },
         )
     }
     .sortedByDescending { it.sizeBytes }

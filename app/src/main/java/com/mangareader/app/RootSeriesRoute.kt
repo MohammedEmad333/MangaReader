@@ -11,14 +11,26 @@ internal fun RootSeriesRoute(
     val seriesState = root.series
     val actions = root.actions
     val series = seriesState.active ?: return
-    if (seriesState.origin == SeriesOrigin.DOWNLOADS && browseState.source is SavedDownloadsSource) {
+    val savedSource = browseState.source as? SavedDownloadsSource
+    if (seriesState.origin == SeriesOrigin.DOWNLOADS && savedSource != null) {
         SavedDownloadsChapters(
             title = series.title,
             chapters = seriesState.chapters,
             loading = root.reader.loading,
             error = appState.error,
+            source = savedSource,
+            readTick = appState.readTick,
             onOpen = actions::openChapter,
             onBack = actions::backFromSeries,
+            onDelete = { ids ->
+                val generation = seriesState.snapshotGeneration()
+                val result = savedSource.deleteChapters(ids)
+                if (seriesState.isCurrent(series.id, generation) && browseState.source === savedSource) {
+                    seriesState.chapters = seriesState.chapters.filterNot { it.id in result.removedIds }
+                    if (result.removedIds.isNotEmpty()) appState.downloadTick++
+                }
+                result
+            },
         )
         return
     }

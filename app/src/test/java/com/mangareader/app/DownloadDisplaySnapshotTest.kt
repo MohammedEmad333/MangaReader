@@ -19,6 +19,15 @@ class DownloadDisplaySnapshotTest {
         assertNull(DownloadDisplaySnapshotCodec.decode(encoded, storage.copy(path = "/other"), now))
     }
 
+    @Test fun roundTripsPerChapterFactsWhileOldSnapshotsHaveUnknownDetails() {
+        val chapter = sample.items.single().chapters.single().copy(pageCount = 7, sizeBytes = 123L)
+        val present = sample.copy(items = listOf(sample.items.single().copy(chapters = listOf(chapter))))
+        assertEquals(present, DownloadDisplaySnapshotCodec.decode(DownloadDisplaySnapshotCodec.encode(present), storage, now))
+        val old = DownloadDisplaySnapshotCodec.decode(DownloadDisplaySnapshotCodec.encode(sample), storage, now)
+        assertNull(old?.items?.single()?.chapters?.single()?.pageCount)
+        assertNull(old?.items?.single()?.chapters?.single()?.sizeBytes)
+    }
+
     @Test fun rejectsCorruptionFutureAndExpiredSnapshots() {
         assertNull(DownloadDisplaySnapshotCodec.decode("{", storage, now))
         for (time in listOf(now + 1, now - 86_400_001L)) {

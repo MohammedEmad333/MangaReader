@@ -4,7 +4,11 @@ import android.content.Context
 import java.io.File
 
 /** Integrity and bytes measured against the same chapter listing. */
-internal data class IndexedChapterInspection(val complete: Boolean, val bytes: Long)
+internal data class IndexedChapterInspection(
+    val complete: Boolean,
+    val bytes: Long,
+    val pageCount: Int? = null,
+)
 
 internal fun inspectIndexedChapterDirectory(
     directory: File,
@@ -21,7 +25,7 @@ internal fun inspectIndexedChapterDirectory(
             else -> 0L
         }
     } else 0L
-    return IndexedChapterInspection(integrity.isComplete, bytes)
+    return IndexedChapterInspection(integrity.isComplete, bytes, integrity.expectedPages.takeIf { integrity.isComplete })
 }
 
 /** Stage-local progress; unknown totals are not percentages. */
@@ -58,7 +62,7 @@ internal class DownloadIndexScan(
 
     private val paths = mutableMapOf<String, File>()
     private val inspections = mutableMapOf<Evidence, IndexedChapterInspection>()
-    private val measuredBytes = mutableMapOf<String, Long>()
+    private val measured = mutableMapOf<String, IndexedChapterInspection>()
 
     constructor(
         context: Context,
@@ -115,9 +119,11 @@ internal class DownloadIndexScan(
         return result
     }
 
-    fun sizeOf(id: String): Long = inspect(id).bytes.also { measuredBytes[id] = it }
+    fun detailsOf(id: String): IndexedChapterInspection = inspect(id).also { measured[id] = it }
 
-    fun measuredBytes(id: String): Long? = measuredBytes[id]
+    fun sizeOf(id: String): Long = detailsOf(id).bytes
+
+    fun measuredBytes(id: String): Long? = measured[id]?.bytes
 
     fun pathsChanged() {
         paths.clear()
@@ -127,6 +133,6 @@ internal class DownloadIndexScan(
     fun restart() {
         paths.clear()
         inspections.clear()
-        measuredBytes.clear()
+        measured.clear()
     }
 }

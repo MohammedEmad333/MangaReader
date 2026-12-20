@@ -19,7 +19,28 @@ internal class SavedDownloadsSource(context: Context, private val entry: Downloa
     val chapters = entry.chapters.distinctBy { it.chapterId }
         .map { Chapter(it.chapterId, it.name.ifBlank { "Saved chapter" }) }
         .sortedBy { naturalSortKey(it.name) }
+    private val chapterMetadata = entry.chapters.associateBy { it.chapterId }
     private val chapterIds = chapters.mapTo(mutableSetOf()) { it.id }
+
+    fun progressLabel(chapter: Chapter, pageCount: Int?): String {
+        val key = chapterKeyOf(id, chapter)
+        return savedChapterProgressLabel(ReadState.isRead(app, key), savedPage(app, key), pageCount)
+    }
+
+    fun displayMetadata(snapshot: DownloadDisplaySnapshot?): Map<String, DownloadedChapter> {
+        val seriesSnapshot = snapshot?.takeIf { DownloadDisplaySnapshotCodec.usable(it, storage, System.currentTimeMillis()) }
+            ?.items?.firstOrNull { it.sourceId == id && it.seriesId == series.id }
+        return seriesSnapshot?.let { item -> chapterMetadata + item.chapters.associateBy { it.chapterId } }
+            ?: chapterMetadata
+    }
+
+    suspend fun deleteChapters(chapterIds: Set<String>): SavedChapterDeleteResult = withContext(Dispatchers.IO) {
+        if (chapterIds.isEmpty() || !this@SavedDownloadsSource.chapterIds.containsAll(chapterIds)) {
+            return@withContext SavedChapterDeleteResult(error = SAVED_DELETE_CHANGED)
+        }
+        val job = coroutineContext
+        deleteVerifiedSavedChapters(app, id, series.id, chapterIds, storage) { job.ensureActive() }
+    }
 
     override suspend fun listSeries(): List<Series> = listOf(series)
     override suspend fun listChapters(series: Series): List<Chapter> =
@@ -38,21 +59,28 @@ private const val CHAPTER_CHANGED = "Downloads changed. Go back to Downloads and
 private const val BINDING_UNAVAILABLE = "The saved folder could not be verified. Check Downloads and try again."
 private const val STORAGE_UNAVAILABLE = "Reconnect the selected download folder or restore its storage permission, then try again."
 
-private data class SavedChapterBinding(val relativePath: String?)
+internal data class SavedChapterBinding(val relativePath: String?)
 
-private fun savedChapterBinding(context: Context, chapterId: String): SavedChapterBinding {
+private fun savedChapterBinding(context: Context, chapterId: String): SavedChapterBinding =
+    readSavedChapterBindings(context, setOf(chapterId)).getValue(chapterId)
+
+internal fun readSavedChapterBindings(context: Context, ids: Set<String>): Map<String, SavedChapterBinding> {
     // Read the last atomically published mapping as data. No path-index monitor,
     // recovery, or permission/write probe. The live chapter marker still has to agree.
     val disk = readDownloadPathIndexReadOnly(context)
-    if (disk.fileExists && (!disk.readable || disk.loadedFromBackup || chapterId in disk.invalidChapterIds)) {
+    if (disk.fileExists && (!disk.readable || disk.loadedFromBackup || ids.any { it in disk.invalidChapterIds })) {
         throw SavedChapterOpenException(BINDING_UNAVAILABLE)
     }
     val paths = disk.chapters
-    val relative = paths[chapterId]
-    if (relative != null && (!isSafeStoredChapterPath(relative) || paths.any { (other, path) ->
-            other != chapterId && path == relative
-        })) throw SavedChapterOpenException(BINDING_UNAVAILABLE)
-    return SavedChapterBinding(relative)
+    val selected = ids.associateWith { paths[it] }
+    val selectedPaths = selected.values.filterNotNull().toSet()
+    val counts = paths.values.asSequence().filter { it in selectedPaths }.groupingBy { it }.eachCount()
+    return selected.mapValues { (_, relative) ->
+        if (relative != null && (!isSafeStoredChapterPath(relative) || counts[relative] != 1)) {
+            throw SavedChapterOpenException(BINDING_UNAVAILABLE)
+        }
+        SavedChapterBinding(relative)
+    }
 }
 
 /** Normalize the trusted base (Android can alias filesDir), never an escaping child. */
@@ -63,7 +91,7 @@ private fun childIfPlain(base: File, relative: String): File? {
         ?: throw SavedChapterOpenException(BINDING_UNAVAILABLE)
 }
 
-private fun findSavedChapterDirectory(
+internal fun findSavedChapterDirectory(
     internalBase: File,
     selected: File?,
     externalAllowed: Boolean,
