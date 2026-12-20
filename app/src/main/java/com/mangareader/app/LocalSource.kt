@@ -103,7 +103,9 @@ class LocalSource(
 
 // ---------- shared archive helpers ----------
 
-private val IMAGE_EXTENSIONS = listOf(".jpg", ".jpeg", ".png", ".webp", ".gif")
+private val IMAGE_EXTENSIONS = listOf(
+    ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic", ".heif", ".bmp",
+)
 
 private fun isImageEntry(name: String): Boolean {
     val lower = name.lowercase()

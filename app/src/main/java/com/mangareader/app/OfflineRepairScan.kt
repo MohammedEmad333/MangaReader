@@ -20,6 +20,7 @@ internal data class OfflineRepairScan(
  */
 internal fun scanIndexedOfflineRepairs(
     records: List<DownloadIndexRecord>,
+    checkpoint: () -> Unit = {},
     directoryFor: (String) -> File,
 ): OfflineRepairScan {
     val unique = records.distinctBy { it.chapterId }
@@ -32,6 +33,7 @@ internal fun scanIndexedOfflineRepairs(
     val toQueue = mutableListOf<DownloadItem>()
 
     unique.forEach { record ->
+        checkpoint()
         val dir = directoryFor(record.chapterId)
         val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
         if (!alreadySeenDirs.add(canonical)) return@forEach
@@ -40,9 +42,21 @@ internal fun scanIndexedOfflineRepairs(
             blocked++
             return@forEach
         }
-        val integrity = inspectOfflineChapter(dir)
+        val integrity = try {
+            inspectOfflineChapter(dir, checkpoint, verifyArchiveContent = true)
+        } catch (_: java.io.IOException) {
+            blocked++
+            return@forEach
+        } catch (_: SecurityException) {
+            blocked++
+            return@forEach
+        }
         if (integrity.isComplete) {
             complete++
+            return@forEach
+        }
+        if (integrity.isCbz) {
+            blocked++
             return@forEach
         }
         val plan = planOfflinePageRepair(dir)
@@ -75,7 +89,7 @@ internal fun scanIndexedOfflineRepairs(
     )
 }
 
-internal fun scanStoredOfflineRepairs(context: Context): OfflineRepairScan =
-    scanIndexedOfflineRepairs(DownloadIndexStorage.read(context)) {
+internal fun scanStoredOfflineRepairs(context: Context, checkpoint: () -> Unit = {}): OfflineRepairScan =
+    scanIndexedOfflineRepairs(DownloadIndexStorage.read(context), checkpoint) {
         Downloads.dirFor(context, it)
     }

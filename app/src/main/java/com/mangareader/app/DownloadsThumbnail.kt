@@ -91,9 +91,13 @@ private fun localDownloadsThumbnailPage(context: Context, chapterId: String): Fi
         chapterId = chapterId,
         assigned = DownloadPaths.snapshotForAudit()?.get(storedId),
     )
-    if (!File(directory, ".complete").isFile) return null
+    val completion = readDownloadCompletionMarker(directory) ?: return null
     val marker = File(directory, DownloadPaths.ID_MARKER)
     if (marker.exists() && marker.readText().trim() !in setOf(storedId, chapterId)) return null
+    if (isCbzCompletionMarker(completion)) {
+        if (!marker.isFile) return null
+        return openCachedCbzPages(context, chapterId, directory, completion, firstPageOnly = true).singleOrNull()
+    }
     return directory.listFiles()?.singleOrNull {
         it.name.substringBefore('.').toIntOrNull() == 0 && isStoredChapterPage(it)
     }

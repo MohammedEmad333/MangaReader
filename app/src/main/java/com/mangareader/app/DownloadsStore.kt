@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.io.IOException
 
 /**
  * Persistent aliases from the chapter id a source returns now to the id that
@@ -18,7 +19,7 @@ import java.security.MessageDigest
  */
 object Downloads {
 
-    private const val MARKER = ".complete"
+    private const val MARKER = DOWNLOAD_COMPLETE_MARKER
 
     fun downloadsRoot(context: Context): File =
         File(StorageLocation.base(context), StorageLocation.DOWNLOADS)
@@ -74,18 +75,56 @@ object Downloads {
         val changed = setOf(chapterId, DownloadAliases.resolve(context, chapterId))
         runCatching { File(dir, MARKER).writeText(pageCount.toString()) }
         runCatching { File(dir, DownloadPaths.ID_MARKER).writeText(chapterId) }
+        invalidateChapter(changed)
+    }
+
+    internal fun markCbzComplete(context: Context, chapterId: String, directory: File, pages: List<File>, checkpoint: () -> Unit) {
+        val changed = setOf(chapterId, DownloadAliases.resolve(context, chapterId))
+        try {
+            publishDownloadedCbz(directory, pages, checkpoint)
+        } catch (error: IOException) {
+            if (error is DownloadedCbzException) throw error
+            throw DownloadedCbzException("Could not save the CBZ: ${error.message ?: "storage error"}", error)
+        }
+        invalidateChapter(changed)
+    }
+
+    private fun invalidateChapter(changed: Set<String>) {
         changed.forEach(::forget)
         DownloadIndex.invalidateChapters(changed)
     }
 
+    private fun archivePages(
+        context: Context, chapterId: String, directory: File, marker: String?, checkpoint: () -> Unit,
+    ): List<File> {
+        val identity = File(directory, DownloadPaths.ID_MARKER)
+        if (!identity.isFile || identity.readText().trim() !in setOf(chapterId, DownloadAliases.resolve(context, chapterId))) {
+            throw SavedChapterOpenException(SAVED_CHAPTER_DAMAGED)
+        }
+        return openCachedCbzPages(context, chapterId, directory, marker, checkpoint = checkpoint)
+    }
+
+    /** Check saved storage before a reader asks the extension for a page list. */
+    internal fun readerPagesOrNull(context: Context, chapterId: String, checkpoint: () -> Unit): List<File>? {
+        val directory = dirFor(context, chapterId)
+        val files = directory.listFiles() ?: return null
+        val marker = runCatching { readDownloadCompletionMarker(directory) }.getOrNull()
+        if (isCbzCompletionMarker(marker)) return archivePages(context, chapterId, directory, marker, checkpoint)
+        val inspection = inspectOfflineChapterEntries(directory, files, ::isUsableReaderPage, checkpoint)
+        return if (inspection.isComplete && !inspection.isCbz) loosePages(files) else null
+    }
+
     fun pages(context: Context, chapterId: String): List<File> {
-        val dir = dirFor(context, chapterId)
-        val files = dir.listFiles() ?: return emptyList()
-        return files
+        val directory = dirFor(context, chapterId)
+        val marker = runCatching { readDownloadCompletionMarker(directory) }.getOrNull()
+        if (isCbzCompletionMarker(marker)) return archivePages(context, chapterId, directory, marker) {}
+        return loosePages(directory.listFiles().orEmpty())
+    }
+
+    private fun loosePages(files: Array<out File>): List<File> = files
             .filter(::isStoredChapterPage)
             .sortedWith(compareBy<File> { it.name.substringBefore('.').toIntOrNull() ?: Int.MAX_VALUE }
                 .thenBy { it.name })
-    }
 
     fun delete(context: Context, chapterId: String) = deleteMany(context, listOf(chapterId))
 
@@ -262,11 +301,19 @@ internal data class OfflineChapterIntegrity(
     val missingIndices: List<Int>,
     val invalidIndices: List<Int>,
     val isComplete: Boolean,
+    val isCbz: Boolean = false,
 )
+
+internal fun readDownloadCompletionMarker(directory: File): String? =
+    File(directory, DOWNLOAD_COMPLETE_MARKER).takeIf { it.isFile }?.readText()?.trim()
 
 internal fun inspectOfflineChapter(dir: File): OfflineChapterIntegrity = inspectOfflineChapter(dir, null)
 
-internal fun inspectOfflineChapter(dir: File, checkpoint: (() -> Unit)?): OfflineChapterIntegrity {
+internal fun inspectOfflineChapter(
+    dir: File,
+    checkpoint: (() -> Unit)?,
+    verifyArchiveContent: Boolean = false,
+): OfflineChapterIntegrity {
     checkpoint?.invoke()
     val files = dir.listFiles()
     if (checkpoint != null && files == null && dir.isDirectory) {
@@ -278,7 +325,7 @@ internal fun inspectOfflineChapter(dir: File, checkpoint: (() -> Unit)?): Offlin
     } else {
         { page -> page.isFile && page.length() > 0L && hasUsablePageContent(page) }
     }
-    return inspectOfflineChapterEntries(dir, files.orEmpty(), verify, checkpoint)
+    return inspectOfflineChapterEntries(dir, files.orEmpty(), verify, checkpoint, verifyArchiveContent)
 }
 
 /** One listing can serve both integrity checking and index size accounting. */
@@ -287,12 +334,26 @@ internal fun inspectOfflineChapterEntries(
     children: Array<out File>,
     verifyPage: (File) -> Boolean,
     checkpoint: (() -> Unit)? = null,
+): OfflineChapterIntegrity = inspectOfflineChapterEntries(dir, children, verifyPage, checkpoint, false)
+
+internal fun inspectOfflineChapterEntries(
+    dir: File,
+    children: Array<out File>,
+    verifyPage: (File) -> Boolean,
+    checkpoint: (() -> Unit)? = null,
+    verifyArchiveContent: Boolean,
 ): OfflineChapterIntegrity {
-    val marker = File(dir, ".complete")
-    val expected = marker.takeIf { it.isFile }?.let {
-        if (checkpoint != null) it.readText().trim().toIntOrNull()
-        else runCatching { it.readText().trim().toIntOrNull() }.getOrNull()
-    }?.takeIf { it in 1..2000 }
+    val marker = if (checkpoint != null) readDownloadCompletionMarker(dir)
+        else runCatching { readDownloadCompletionMarker(dir) }.getOrNull()
+    if (isCbzCompletionMarker(marker)) {
+        val expected = cbzPageCount(marker)
+        val archive = children.singleOrNull { it.name == DOWNLOAD_CBZ }
+        val complete = expected != null && archive != null &&
+            inspectDownloadedCbz(archive, expected, verifyArchiveContent, checkpoint ?: {})
+        return OfflineChapterIntegrity(expected, if (complete) expected ?: 0 else 0,
+            emptyList(), emptyList(), complete, isCbz = true)
+    }
+    val expected = marker?.toIntOrNull()?.takeIf { it in 1..2000 }
     val files = children.filter { file ->
         checkpoint?.invoke()
         isStoredChapterPage(file) || isIndexedUnreadableChapterPage(file)
@@ -345,7 +406,7 @@ internal data class OfflinePageRepairPlan(
 
 internal fun planOfflinePageRepair(dir: File): OfflinePageRepairPlan {
     val report = inspectOfflineChapter(dir)
-    val expected = report.expectedPages ?: return OfflinePageRepairPlan(
+    val expected = report.expectedPages?.takeUnless { report.isCbz } ?: return OfflinePageRepairPlan(
         downloadIndices = emptyList(),
         ambiguousIndices = emptyList(),
         canRepairAutomatically = false,

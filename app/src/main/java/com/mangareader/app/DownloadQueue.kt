@@ -109,7 +109,8 @@ object DownloadQueue {
             Downloads.isComplete(context, chapterId)
         }
         if (added.isEmpty()) return 0
-        items = items + added
+        val saveAsCbz = DownloadFormatPrefs.saveAsCbz(context)
+        items = items + added.map { it.copy(saveAsCbz = saveAsCbz) }
         // Re-queued downloads should not inherit stale individual pause flags.
         pausedIds = pausedIds - added.map { it.chapterId }.toSet()
         // Re-queuing something clears its old failure, so the same chapter can't

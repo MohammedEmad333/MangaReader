@@ -287,8 +287,11 @@ internal fun DownloadsTab(
                     checkingOffline = true
                     try {
                         repairScan = withContext(Dispatchers.IO) {
-                            scanStoredOfflineRepairs(context)
+                            val job = coroutineContext
+                            scanStoredOfflineRepairs(context) { job.ensureActive() }
                         }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
                     } catch (_: Exception) {
                         repairMessage = "Could not check offline chapters. Your files were not changed."
                     } finally {
@@ -504,7 +507,8 @@ internal fun DownloadsTab(
                                 // Re-audit immediately before queueing: files may
                                 // have changed since the dialog was first opened.
                                 val current = withContext(Dispatchers.IO) {
-                                    scanStoredOfflineRepairs(context)
+                                    val job = coroutineContext
+                                    scanStoredOfflineRepairs(context) { job.ensureActive() }
                                 }
                                 val added = DownloadQueue.enqueue(context, current.repairItems)
                                 if (added > 0) DownloadService.start(context)
@@ -515,6 +519,8 @@ internal fun DownloadsTab(
                                 } else {
                                     "No new repairs were queued. Downloads may already be complete or queued."
                                 }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
                             } catch (_: Exception) {
                                 repairMessage = "Could not queue the repairs. No chapter files were deleted."
                                 repairScan = null

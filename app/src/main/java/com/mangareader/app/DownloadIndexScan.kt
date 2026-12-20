@@ -52,6 +52,8 @@ internal class DownloadIndexScan(
         val markerBytes: Long,
         val identityModified: Long,
         val identityBytes: Long,
+        val archiveModified: Long,
+        val archiveBytes: Long,
     )
 
     private val paths = mutableMapOf<String, File>()
@@ -82,11 +84,14 @@ internal class DownloadIndexScan(
     private fun directory(id: String): File = paths.getOrPut(id) { directoryFor(id) }
 
     private fun evidence(dir: File): Evidence {
-        val marker = File(dir, ".complete")
+        val marker = File(dir, DOWNLOAD_COMPLETE_MARKER)
         val identity = File(dir, ".chapterid")
+        val archive = File(dir, DOWNLOAD_CBZ)
+        val archiveBytes = archive.length()
         return Evidence(
             dir.absolutePath, dir.lastModified(), marker.lastModified(), marker.length(),
             identity.lastModified(), identity.length(),
+            if (archiveBytes > 0L) archive.lastModified() else 0L, archiveBytes,
         )
     }
 

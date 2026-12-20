@@ -66,19 +66,24 @@ internal class DownloadItemRunner(
     }
 
     private fun blamesTheHandle(t: Throwable): Boolean =
-        t !is ChapterDownloadException || t.totalPages == 0
+        t !is DownloadedCbzException && (t !is ChapterDownloadException || t.totalPages == 0)
 
     private suspend fun fetchPages(src: Source, item: DownloadItem, chapter: Chapter) {
         var retries = 0
         while (true) {
             try {
-                src.loadPagesProgressively(chapter, persist = true) { partial ->
+                val progress: suspend (List<java.io.File?>) -> Unit = { partial ->
                     DownloadQueue.setProgress(
                         item.chapterId,
                         ready = partial.count { it != null },
                         total = partial.size,
                     )
                     notifyProgress()
+                }
+                if (src is TachiyomiSourceAdapter) {
+                    src.downloadPages(chapter, item.saveAsCbz, progress)
+                } else {
+                    src.loadPagesProgressively(chapter, persist = true, onUpdate = progress)
                 }
                 return
             } catch (cancelled: CancellationException) {

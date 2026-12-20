@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.saket.swipe.SwipeAction
@@ -27,6 +28,7 @@ import me.saket.swipe.SwipeableActionsBox
 
 private data class ChapterDownloadUiState(
     val complete: Boolean,
+    val incompleteCbz: Boolean,
     val sizeLabel: String?,
 )
 
@@ -39,10 +41,18 @@ private fun rememberChapterDownloadUiState(
     val appContext = context.applicationContext
     val state by produceState<ChapterDownloadUiState?>(null, chapterId, downloadTick) {
         value = withContext(Dispatchers.IO) {
-            val complete = Downloads.isComplete(appContext, chapterId)
+            val directory = Downloads.dirFor(appContext, chapterId)
+            val inspection = inspectOfflineChapter(directory)
+            val incompleteCbz = !inspection.isComplete &&
+                (inspection.isCbz || File(directory, DOWNLOAD_CBZ_STAGING).isDirectory)
             ChapterDownloadUiState(
-                complete = complete,
-                sizeLabel = if (complete) formatBytes(Downloads.sizeOf(appContext, chapterId)) else null,
+                complete = inspection.isComplete,
+                incompleteCbz = incompleteCbz,
+                sizeLabel = when {
+                    inspection.isComplete -> formatBytes(Downloads.sizeOf(appContext, chapterId))
+                    incompleteCbz -> "Incomplete CBZ"
+                    else -> null
+                },
             )
         }
     }
@@ -183,6 +193,9 @@ internal fun SeriesChapterRow(
                                 )
                                 downloaded == true -> IconButton(onClick = onDeleteChapter) {
                                     Icon(Icons.Default.Delete, "Downloaded — delete", tint = MaterialTheme.colorScheme.primary)
+                                }
+                                downloadState?.incompleteCbz == true -> IconButton(onClick = onDeleteChapter) {
+                                    Icon(Icons.Default.Delete, "Delete incomplete CBZ", tint = MaterialTheme.colorScheme.error)
                                 }
                                 downloaded == null -> CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
