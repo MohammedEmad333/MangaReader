@@ -51,7 +51,6 @@ object Downloads {
     private fun forget(chapterId: String) {
         completion.remove(chapterId)
         sizes.remove(chapterId)
-        DownloadIndex.invalidate()
     }
 
     fun invalidateCompletion(invalidateIndex: Boolean = true) {
@@ -72,10 +71,11 @@ object Downloads {
     fun markComplete(context: Context, chapterId: String, pageCount: Int) {
         val dir = dirFor(context, chapterId)
         if (!dir.exists()) return
-        forget(chapterId)
+        val changed = setOf(chapterId, DownloadAliases.resolve(context, chapterId))
         runCatching { File(dir, MARKER).writeText(pageCount.toString()) }
         runCatching { File(dir, DownloadPaths.ID_MARKER).writeText(chapterId) }
-        forget(chapterId)
+        changed.forEach(::forget)
+        DownloadIndex.invalidateChapters(changed)
     }
 
     fun pages(context: Context, chapterId: String): List<File> {
@@ -87,65 +87,36 @@ object Downloads {
                 .thenBy { it.name })
     }
 
-    fun delete(context: Context, chapterId: String) {
-        val storedId = DownloadAliases.resolve(context, chapterId)
-        val dir = dirFor(context, chapterId)
-        forget(chapterId)
-        if (storedId != chapterId) forget(storedId)
-        runCatching { dir.deleteRecursively() }
-        pruneEmptyParents(context, dir)
-        DownloadPaths.forget(context, storedId)
-        DownloadAliases.forget(context, chapterId)
-        forget(chapterId)
-        if (storedId != chapterId) forget(storedId)
+    fun delete(context: Context, chapterId: String) = deleteMany(context, listOf(chapterId))
+
+    fun deleteMany(context: Context, chapterIds: Collection<String>) {
+        val ids = chapterIds.filter { it.isNotBlank() }.toSet()
+        val changed = ids + ids.map { DownloadAliases.resolve(context, it) }
+        try {
+            deleteChapterDirectories(context, ids)
+        } finally {
+            DownloadIndex.invalidateChapters(changed)
+        }
     }
 
-    /**
-     * Deletes a chapter batch without rewriting the path/alias indexes for every
-     * item. Resolve every location first, then mutate the indexes once after the
-     * filesystem work is complete.
-     */
-    fun deleteMany(context: Context, chapterIds: Collection<String>) {
-        val ids = chapterIds.filter { it.isNotBlank() }.distinct()
-        if (ids.isEmpty()) return
-        if (ids.size == 1) {
-            delete(context, ids.first())
-            return
+    /** Resolve locations first and publish once the batch's files and metadata have been handled. */
+    internal fun deleteChapterDirectories(context: Context, ids: Set<String>): Set<String> {
+        data class Target(val publicId: String, val storedId: String, val dir: File)
+
+        val targets = ids.map { id ->
+            Target(id, DownloadAliases.resolve(context, id), dirFor(context, id))
         }
-
-        data class Target(
-            val publicId: String,
-            val storedId: String,
-            val dir: File,
-        )
-
-        val targets = ids.map { chapterId ->
-            Target(
-                publicId = chapterId,
-                storedId = DownloadAliases.resolve(context, chapterId),
-                dir = dirFor(context, chapterId),
-            )
-        }
-
-        // A bulk deletion invalidates the whole inexpensive in-memory cache once,
-        // rather than invalidating the same DownloadIndex for every chapter.
-        invalidateCompletion()
-
-        targets
-            .distinctBy { it.dir.absolutePath }
-            .forEach { target ->
-                runCatching { target.dir.deleteRecursively() }
-            }
-
-        // Prune after all children are gone so a series/source parent can become
-        // empty once and be removed without repeated index writes.
-        targets
-            .distinctBy { it.dir.parentFile?.absolutePath ?: it.dir.absolutePath }
-            .forEach { target -> pruneEmptyParents(context, target.dir) }
-
-        DownloadPaths.forgetMany(context, targets.map { it.storedId })
-        DownloadAliases.forgetMany(context, targets.map { it.publicId })
-        invalidateCompletion()
+        val deletedPaths = targets.map { it.dir }.distinctBy { it.absolutePath }.filter { dir ->
+            // Do not drop an identity/path when storage is inaccessible or a delete failed.
+            runCatching { dir.isDirectory && dir.deleteRecursively() && !dir.exists() }.getOrDefault(false)
+        }.mapTo(mutableSetOf()) { it.absolutePath }
+        val deleted = targets.filter { it.dir.absolutePath in deletedPaths }
+        deleted.distinctBy { it.dir.parentFile?.absolutePath ?: it.dir.absolutePath }
+            .forEach { pruneEmptyParents(context, it.dir) }
+        DownloadPaths.forgetMany(context, deleted.map { it.storedId })
+        DownloadAliases.forgetMany(context, deleted.map { it.publicId })
+        targets.forEach { forget(it.publicId); forget(it.storedId) }
+        return deleted.mapTo(mutableSetOf()) { it.publicId }
     }
 
     private fun pruneEmptyParents(context: Context, from: File) {

@@ -56,6 +56,7 @@ internal class DownloadIndexScan(
 
     private val paths = mutableMapOf<String, File>()
     private val inspections = mutableMapOf<Evidence, IndexedChapterInspection>()
+    private val measuredBytes = mutableMapOf<String, Long>()
 
     constructor(
         context: Context,
@@ -109,7 +110,9 @@ internal class DownloadIndexScan(
         return result
     }
 
-    fun sizeOf(id: String): Long = inspect(id).bytes
+    fun sizeOf(id: String): Long = inspect(id).bytes.also { measuredBytes[id] = it }
+
+    fun measuredBytes(id: String): Long? = measuredBytes[id]
 
     fun pathsChanged() {
         paths.clear()
@@ -119,5 +122,6 @@ internal class DownloadIndexScan(
     fun restart() {
         paths.clear()
         inspections.clear()
+        measuredBytes.clear()
     }
 }

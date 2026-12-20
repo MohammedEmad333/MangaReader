@@ -26,6 +26,7 @@ internal data class DownloadsLoadState(
     val previousSnapshot: Boolean = false,
     val revision: Long = -1,
     val progress: DownloadScanProgress? = null,
+    val checkedAt: Long? = null,
 )
 
 /**
@@ -96,11 +97,53 @@ internal object DownloadIndexCoordinator {
         val availability: List<DownloadRootAvailability>,
     )
 
+    private data class Baseline(
+        val request: Request,
+        val rows: DownloadDisplayRows,
+        val checkedAt: Long,
+        val capturedAt: Long,
+    )
+
+    // Only the single-flight worker reads or replaces this baseline.
+    private var baseline: Baseline? = null
+
+    private fun nowMillis() = System.nanoTime() / 1_000_000L
+    private fun stillFresh(checkedAt: Long) = nowMillis() - checkedAt in 0 until REFRESH_INTERVAL_MS
+
     private val worker = DownloadRefreshCoordinator<Request, DownloadsLoadState>(
         CoroutineScope(SupervisorJob() + Dispatchers.IO),
         reuseCompletedForMillis = REFRESH_INTERVAL_MS,
-        canReuse = { it.complete && it.error == null && !it.previousSnapshot },
+        canReuse = {
+            it.complete && it.error == null && !it.previousSnapshot && it.checkedAt?.let(::stillFresh) == true
+        },
     )
+
+    private fun updateKnownChapters(app: Context, key: Request, current: () -> Unit): DownloadsLoadState? {
+        val prior = baseline?.takeIf {
+            it.request.storage == key.storage && it.request.availability == key.availability &&
+                stillFresh(it.checkedAt)
+        } ?: return null
+        val targets = DownloadIndex.displayTargets(prior.request.revision, key.revision) ?: return null
+        current()
+        val rows = if (targets.isEmpty()) prior.rows else {
+            val records = DownloadIndexStorage.readForRecovery(app)
+            prior.rows.update(targets, records) { id ->
+                current()
+                inspectIndexedChapterDirectory(Downloads.dirFor(app, id))
+            }
+        }
+        current()
+        if (observeDownloadRootAvailability(app) != key.availability || !stillFresh(prior.checkedAt)) return null
+        if (rows.items != prior.rows.items) {
+            DownloadDisplayCache.write(app, DownloadDisplaySnapshot(key.storage, prior.capturedAt, rows.items), key.revision)
+        }
+        current()
+        baseline = prior.copy(request = key, rows = rows)
+        return DownloadsLoadState(
+            items = rows.items, complete = true, unverifiedRecords = rows.unverifiedCount,
+            revision = key.revision, checkedAt = prior.checkedAt,
+        )
+    }
 
     fun request(context: Context): StateFlow<DownloadsLoadState> {
         val app = context.applicationContext
@@ -134,6 +177,11 @@ internal object DownloadIndexCoordinator {
                 }
                 try {
                     current()
+                    updateKnownChapters(app, key, ::current)?.let {
+                        emit(it)
+                        return@withOrdinaryDownloadRefresh
+                    }
+                    baseline = null
                     publish(presentation.copy(progress = DownloadScanProgress("Preparing local storage")))
                     StorageLocation.invalidate()
                     Downloads.invalidateCompletion(invalidateIndex = false)
@@ -170,19 +218,20 @@ internal object DownloadIndexCoordinator {
                     val recovered = DownloadIndex.list(app, scan, key.revision, key.storage)
                     current()
                     unavailable = StorageLocation.chosen(app) != null && !StorageLocation.active(app)
-                    unverified = unverifiedDownloadRecordCount(DownloadIndexStorage.readForRecovery(app), recovered)
+                    val records = DownloadIndexStorage.readForRecovery(app)
+                    unverified = unverifiedDownloadRecordCount(records, recovered)
+                    val capturedAt = System.currentTimeMillis()
                     current()
                     if (!unavailable && (recovered.isNotEmpty() || unverified == 0)) {
-                        DownloadDisplayCache.write(
-                            app,
-                            DownloadDisplaySnapshot(key.storage, System.currentTimeMillis(), recovered),
-                            key.revision,
-                        )
+                        DownloadDisplayCache.write(app, DownloadDisplaySnapshot(key.storage, capturedAt, recovered), key.revision)
                     }
+                    val checkedAt = nowMillis()
+                    val rows = if (!unavailable) DownloadDisplayRows.fromAudit(recovered, records, scan::measuredBytes) else null
                     current()
+                    baseline = rows?.let { Baseline(key, it, checkedAt, capturedAt) }
                     emit(DownloadsLoadState(
                         items = recovered, complete = true, storageUnavailable = unavailable,
-                        unverifiedRecords = unverified, revision = key.revision,
+                        unverifiedRecords = unverified, revision = key.revision, checkedAt = checkedAt,
                     ))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
