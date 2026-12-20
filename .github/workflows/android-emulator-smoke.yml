@@ -134,6 +134,8 @@ jobs:
             adb pull /data/local/tmp/yomu-downloads-saved-delete-selection.png smoke-results/downloads-saved-delete-selection.png
             adb pull /data/local/tmp/yomu-downloads-saved-delete-confirmation.png smoke-results/downloads-saved-delete-confirmation.png
             adb pull /data/local/tmp/yomu-downloads-scheduled-settings.png smoke-results/downloads-scheduled-settings.png
+            adb pull /data/local/tmp/yomu-settings-search-results.png smoke-results/settings-search-results.png
+            adb pull /data/local/tmp/yomu-settings-search-jump.png smoke-results/settings-search-jump.png
 
       - name: Upload Android instrumentation reports
         if: always()
@@ -156,6 +158,7 @@ jobs:
             smoke-results/updates-screen.png
             smoke-results/reviewed-recovery-entry.png
             smoke-results/downloads-*.png
+            smoke-results/settings-search-*.png
           if-no-files-found: error
           retention-days: 7
 
