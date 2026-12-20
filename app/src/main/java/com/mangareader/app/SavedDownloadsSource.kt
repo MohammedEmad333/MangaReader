@@ -103,9 +103,13 @@ private fun findSavedChapterDirectory(
 }
 
 /** Inspect a single listing and hand those same ordered files to the reader. */
-private fun checkedSavedPages(directory: File, checkpoint: () -> Unit): List<File> {
-    if (childIfPlain(directory, ".complete")?.isFile != true) {
+private fun checkedSavedPages(context: Context, chapterId: String, directory: File, checkpoint: () -> Unit): List<File> {
+    if (childIfPlain(directory, DOWNLOAD_COMPLETE_MARKER)?.isFile != true) {
         throw SavedChapterOpenException(SAVED_CHAPTER_DAMAGED)
+    }
+    val marker = readDownloadCompletionMarker(directory)
+    if (isCbzCompletionMarker(marker)) {
+        return openCachedCbzPages(context, chapterId, directory, marker, checkpoint = checkpoint)
     }
     val children = directory.listFiles() ?: throw SavedChapterOpenException(STORAGE_UNAVAILABLE)
     val report = inspectOfflineChapterEntries(directory, children, { page ->
@@ -114,6 +118,29 @@ private fun checkedSavedPages(directory: File, checkpoint: () -> Unit): List<Fil
     if (!report.isComplete) throw SavedChapterOpenException(SAVED_CHAPTER_DAMAGED)
     return children.filter(::isStoredChapterPage).sortedBy { it.name.substringBefore('.').toIntOrNull() ?: Int.MAX_VALUE }
         .also { if (it.size != report.expectedPages) throw SavedChapterOpenException(SAVED_CHAPTER_DAMAGED) }
+}
+
+/** The reader session leases this top-level cache key while the pages remain visible. */
+internal fun openCachedCbzPages(
+    context: Context,
+    chapterId: String,
+    directory: File,
+    marker: String?,
+    firstPageOnly: Boolean = false,
+    checkpoint: () -> Unit = {},
+): List<File> {
+    val count = cbzPageCount(marker) ?: throw SavedChapterOpenException(SAVED_CHAPTER_DAMAGED)
+    val cache = Downloads.cacheDirFor(context, chapterId)
+    val lease = ReaderPageCache.acquire(cache.name)
+    try {
+        return readDownloadedCbzPages(File(directory, DOWNLOAD_CBZ), count,
+            File(cache, "cbz"), firstPageOnly, checkpoint).also { ReaderPageCache.touch(cache) }
+    } catch (_: IOException) {
+        throw SavedChapterOpenException("This saved CBZ is damaged or could not be opened. Check download storage or download it again.")
+    } finally {
+        lease.close()
+        ReaderPageCache.requestPrune()
+    }
 }
 
 internal fun readSavedChapter(
@@ -150,7 +177,7 @@ internal fun readSavedChapter(
         val binding = savedChapterBinding(app, chapterId)
         val directory = findSavedChapterDirectory(app.filesDir, StorageLocation.chosen(app), storage.allowed,
             chapterId, binding, checkpoint)
-        val pages = checkedSavedPages(directory, checkpoint)
+        val pages = checkedSavedPages(app, chapterId, directory, checkpoint)
         if (savedChapterBinding(app, chapterId) != binding) throw SavedChapterOpenException(CHAPTER_CHANGED)
         ensureCurrent()
         return pages

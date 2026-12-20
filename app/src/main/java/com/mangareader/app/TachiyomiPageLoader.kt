@@ -44,9 +44,16 @@ internal class TachiyomiPageLoader(
         persist: Boolean,
         startAt: Int,
         onUpdate: suspend (List<File?>) -> Unit,
+        saveAsCbz: Boolean = false,
     ) = coroutineScope {
-        if (Downloads.isComplete(context, chapter.id)) {
-            onUpdate(Downloads.pages(context, chapter.id))
+        val job = coroutineContext
+        if (!persist) {
+            Downloads.readerPagesOrNull(context, chapter.id) { job.ensureActive() }?.let {
+                onUpdate(it)
+                return@coroutineScope
+            }
+        } else if (Downloads.isComplete(context, chapter.id)) {
+            // The queue does not need extracted files if the chapter already finished.
             return@coroutineScope
         }
 
@@ -72,10 +79,13 @@ internal class TachiyomiPageLoader(
             // list after the take above missed; this fresh list supersedes it.
             if (!persist) preloadedPageLists.remove(memoKey)
         }
-        if (persist) {
-            val stored = Downloads.dirFor(context, chapter.id)
-            val marker = File(stored, ".complete")
+        val stored = if (persist) Downloads.dirFor(context, chapter.id) else null
+        if (stored != null) {
+            val marker = File(stored, DOWNLOAD_COMPLETE_MARKER)
             if (marker.exists()) {
+                if (isCbzCompletionMarker(readDownloadCompletionMarker(stored))) {
+                    throw DownloadedCbzException("This CBZ is damaged. Delete it before downloading the chapter again")
+                }
                 if (!canSafelyRepairOfflineChapter(stored, pages.size)) {
                     throw ChapterDownloadException(
                         0, pages.size,
@@ -86,11 +96,15 @@ internal class TachiyomiPageLoader(
                 }
             }
         }
-        val dir = if (persist) {
-            Downloads.dirFor(context, chapter.id)
-        } else {
-            Downloads.cacheDirFor(context, chapter.id)
+        val staging = stored?.let {
+            try {
+                prepareCbzStaging(it, chapter.id, pages.size, saveAsCbz)
+            } catch (error: IOException) {
+                if (error is DownloadedCbzException) throw error
+                throw DownloadedCbzException("Could not prepare the CBZ download: ${error.message ?: "storage error"}", error)
+            }
         }
+        val dir = staging ?: stored ?: Downloads.cacheDirFor(context, chapter.id)
         // Held for the whole transfer, so a prune or a manual clear can never
         // remove files this load is writing. The reader session holds its own
         // lease on the chapter it displays, which outlives this one.
@@ -218,19 +232,21 @@ internal class TachiyomiPageLoader(
 
         val failed = done.count { it == null }
         if (pages.isNotEmpty() && failed == 0) {
-            Downloads.markComplete(context, chapter.id, pages.size)
+            if (staging != null) {
+                Downloads.markCbzComplete(context, chapter.id, stored, done.filterNotNull()) { job.ensureActive() }
+            } else {
+                Downloads.markComplete(context, chapter.id, pages.size)
+            }
         } else {
             throw ChapterDownloadException(failed, pages.size, firstError.get())
         }
     }
 
     suspend fun loadPages(chapter: Chapter): List<File> {
+        val job = coroutineContext
+        Downloads.readerPagesOrNull(context, chapter.id) { job.ensureActive() }?.let { return it }
         val sChapter = chapter.handle as? SChapter ?: return emptyList()
         val pages = cappedPageList(sChapter)
-
-        if (Downloads.isComplete(context, chapter.id)) {
-            return Downloads.pages(context, chapter.id)
-        }
 
         val dir = Downloads.cacheDirFor(context, chapter.id)
         val hostFailures = ConcurrentHashMap<String, Int>()

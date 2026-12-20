@@ -270,6 +270,14 @@ class TachiyomiSourceAdapter(
         pageLoader.loadPagesProgressively(chapter, persist, startAt, onUpdate)
     }
 
+    internal suspend fun downloadPages(
+        chapter: Chapter,
+        saveAsCbz: Boolean,
+        onUpdate: suspend (List<File?>) -> Unit,
+    ) = onSourceThread {
+        pageLoader.loadPagesProgressively(chapter, true, 0, onUpdate, saveAsCbz)
+    }
+
     override suspend fun loadPages(chapter: Chapter): List<File> = onSourceThread {
         pageLoader.loadPages(chapter)
     }

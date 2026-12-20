@@ -32,6 +32,7 @@ internal fun DownloadSettings(onOpenDownloadQueue: () -> Unit) {
     var autoDownloadLimit by remember {
         mutableStateOf(AutoDownloadPrefs.limit(context))
     }
+    var saveAsCbz by remember { mutableStateOf(DownloadFormatPrefs.saveAsCbz(context)) }
     val use = rememberStorageUse(tick)
 
     val queued = DownloadQueue.items.size
@@ -74,6 +75,17 @@ internal fun DownloadSettings(onOpenDownloadQueue: () -> Unit) {
         PrefNote(
             "Auto-download is enabled per series from its ⋮ menu. The first refresh " +
                 "after enabling establishes a baseline and never downloads the old backlog."
+        )
+
+        SectionHeader("Format")
+        PrefSwitchRow(
+            title = "Save new manga downloads as CBZ",
+            checked = saveAsCbz,
+            summary = "Saves each new chapter as one archive. Existing downloads and the current queue keep their format.",
+            onChange = { value ->
+                DownloadFormatPrefs.setSaveAsCbz(context, value)
+                saveAsCbz = value
+            },
         )
 
         SectionHeader("On device")

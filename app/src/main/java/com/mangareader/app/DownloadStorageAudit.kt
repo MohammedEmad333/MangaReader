@@ -137,7 +137,19 @@ internal fun auditDownloadStorage(
                 observations += ChapterObservation(
                     child, amount, markerId,
                     marker.exists() && markerId == null,
-                    if (amount.skipped == 0) inspectOfflineChapter(child) else null,
+                    if (amount.skipped == 0) {
+                        val entries = child.listFiles()
+                        entries?.let { files ->
+                            try {
+                                inspectOfflineChapterEntries(child, files, ::isUsableReaderPage,
+                                    checkpoint = checkpoint, verifyArchiveContent = true)
+                            } catch (_: java.io.IOException) {
+                                null
+                            } catch (_: SecurityException) {
+                                null
+                            }
+                        }
+                    } else null,
                 )
             } else if (root.legacy) {
                 recordOther(child.path, measure(child, 0))
@@ -189,12 +201,14 @@ internal fun auditDownloadStorage(
                 DownloadAuditKind.CONFLICT to "Index or chapter marker is ambiguous"
             report.isComplete && matches -> {
                 verifiedRecords += owner!!.chapterId
-                DownloadAuditKind.INDEXED_COMPLETE to "${report.availablePages} verified pages"
+                DownloadAuditKind.INDEXED_COMPLETE to if (report.isCbz) "${report.availablePages} verified pages in CBZ"
+                    else "${report.availablePages} verified pages"
             }
             owner == null && repeatedElsewhere ->
                 DownloadAuditKind.CONFLICT to "Chapter identity also exists at another location or in the index"
             !report.isComplete -> DownloadAuditKind.INCOMPLETE to
-                if (report.expectedPages == null) "No usable completion marker"
+                if (report.isCbz) "CBZ is missing or damaged; download the chapter again"
+                else if (report.expectedPages == null) "No usable completion marker"
                 else "${report.missingIndices.size} missing · ${report.invalidIndices.size} invalid pages"
             else -> DownloadAuditKind.COMPLETE_UNLINKED to
                 "${report.availablePages} verified pages; no unambiguous index binding"
