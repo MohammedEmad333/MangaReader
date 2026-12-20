@@ -19,7 +19,8 @@ internal object DownloadQueueFailures {
             return DownloadQueueFailureEdit(items, failed, 0)
         }
         val queuedIds = items.mapTo(mutableSetOf()) { it.chapterId }
-        val toQueue = back.map { it.item }.filter { queuedIds.add(it.chapterId) }
+        // Retry is explicit user action, even if the failed job was scheduled.
+        val toQueue = back.map { it.item.copy(scheduledToken = "") }.filter { queuedIds.add(it.chapterId) }
         return DownloadQueueFailureEdit(
             items = items + toQueue,
             failed = failed.filterNot { it.item.chapterId in validIds },

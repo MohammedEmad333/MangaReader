@@ -10,6 +10,7 @@ data class DownloadItem(
     val seriesId: String = "",
     val cover: String = "",
     val saveAsCbz: Boolean = false,
+    val scheduledToken: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("sourceId", sourceId)
@@ -19,6 +20,7 @@ data class DownloadItem(
         put("seriesId", seriesId)
         put("cover", cover)
         if (saveAsCbz) put("saveAsCbz", true)
+        if (scheduledToken.isNotEmpty()) put("scheduledToken", scheduledToken)
     }
 
     companion object {
@@ -30,6 +32,7 @@ data class DownloadItem(
             seriesId = o.optString("seriesId"),
             cover = o.optString("cover"),
             saveAsCbz = o.optBoolean("saveAsCbz", false),
+            scheduledToken = o.optString("scheduledToken"),
         )
     }
 }

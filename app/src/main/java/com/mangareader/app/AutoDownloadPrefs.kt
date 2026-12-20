@@ -3,6 +3,7 @@ package com.mangareader.app
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import java.util.UUID
 
 /**
  * Per-series automatic download preference.
@@ -34,16 +35,41 @@ internal object AutoDownloadPrefs {
     private const val KEY_ENABLED = "auto_download_series"
     private const val KEY_WIFI_ONLY = "auto_download_wifi_only"
     private const val KEY_LIMIT = "auto_download_limit"
+    private const val KEY_SCHEDULED = "auto_download_scheduled"
+    private const val KEY_CYCLE = "auto_download_cycle"
+    private const val TITLE_REVISION = "auto_download_title_revision_"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun key(sourceId: String, seriesId: String): String =
+    internal fun key(sourceId: String, seriesId: String): String =
         sourceId.length.toString() + ":" + sourceId + ":" + seriesId
 
     fun enabled(context: Context, sourceId: String, seriesId: String): Boolean =
         key(sourceId, seriesId) in
             (prefs(context).getStringSet(KEY_ENABLED, emptySet()) ?: emptySet())
+
+    fun scheduledEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_SCHEDULED, false)
+
+    fun setScheduledEnabled(context: Context, enabled: Boolean) {
+        if (scheduledEnabled(context) == enabled) return
+        prefs(context).edit().putBoolean(KEY_SCHEDULED, enabled)
+            .putString(KEY_CYCLE, UUID.randomUUID().toString()).apply()
+    }
+
+    fun invalidateSchedule(context: Context) {
+        if (scheduledEnabled(context)) prefs(context).edit()
+            .putString(KEY_CYCLE, UUID.randomUUID().toString()).apply()
+    }
+
+    /** A late source response cannot be admitted under a newer opt-in. */
+    fun scheduledToken(context: Context, sourceId: String, seriesId: String): String? {
+        if (!scheduledEnabled(context) || !enabled(context, sourceId, seriesId) ||
+            ChapterUpdateSchedulePrefs.frequency(context) == ChapterUpdateFrequency.OFF) return null
+        val state = prefs(context)
+        val cycle = state.getString(KEY_CYCLE, null) ?: return null
+        return cycle + ":" + state.getString(TITLE_REVISION + key(sourceId, seriesId), "existing")
+    }
 
     fun wifiOnly(context: Context): Boolean =
         prefs(context).getBoolean(KEY_WIFI_ONLY, true)
@@ -77,8 +103,9 @@ internal object AutoDownloadPrefs {
             prefs(context).getStringSet(KEY_ENABLED, emptySet()) ?: emptySet()
         )
         val value = key(sourceId, seriesId)
-        if (enabled) current.add(value) else current.remove(value)
-        prefs(context).edit().putStringSet(KEY_ENABLED, current).apply()
+        if (!(if (enabled) current.add(value) else current.remove(value))) return
+        prefs(context).edit().putStringSet(KEY_ENABLED, current)
+            .putString(TITLE_REVISION + value, UUID.randomUUID().toString()).apply()
     }
 
     /**

@@ -197,6 +197,9 @@ internal fun SeriesTopBar(
                                         seriesId,
                                         next,
                                     )
+                                    if (AutoDownloadPrefs.scheduledEnabled(appContext)) {
+                                        ScheduledAutoDownloads.settingsChanged(appContext)
+                                    }
                                 },
                             )
                         }

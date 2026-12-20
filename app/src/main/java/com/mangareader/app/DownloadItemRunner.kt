@@ -14,6 +14,9 @@ import kotlinx.coroutines.delay
  */
 internal class DownloadItemRunner(
     private val context: Context,
+    private val resolveSource: suspend (String) -> Source? = { id ->
+        SourceManager.listAllSources(context).firstOrNull { it.id == id }
+    },
     private val notifyProgress: () -> Unit,
 ) {
     private val chaptersBySeries = mutableMapOf<String, Map<String, Chapter>>()
@@ -28,12 +31,13 @@ internal class DownloadItemRunner(
             return null
         }
 
-        val src = SourceManager.listAllSources(context)
-            .firstOrNull { it.id == item.sourceId }
-            ?: throw IllegalStateException(
+        val src = resolveSource(item.sourceId) ?: throw IllegalStateException(
                 "\"${item.seriesTitle}\" — source is no longer installed"
             )
 
+        if (item.isScheduledAutoDownload() && (!src.supportsDownload || src.isAnime)) {
+            return "Source no longer supports manga downloads"
+        }
         DownloadPaths.register(context, item, src.name)
 
         val rebuilt = src.rehydrateChapter(

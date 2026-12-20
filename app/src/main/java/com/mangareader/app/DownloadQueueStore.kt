@@ -11,6 +11,7 @@ internal data class DownloadQueueSnapshot(
     val failed: List<FailedDownload>,
     val paused: Boolean,
     val pausedIds: Set<String>,
+    val autoCheckpoints: Map<String, AutoDownloadCheckpoint> = emptyMap(),
 )
 
 internal object DownloadQueueStore {
@@ -25,7 +26,9 @@ internal object DownloadQueueStore {
         failed: List<FailedDownload>,
         paused: Boolean,
         pausedIds: Set<String>,
-    ) {
+        autoCheckpoints: Map<String, AutoDownloadCheckpoint>,
+        confirmCommit: Boolean = false,
+    ): Boolean =
         runCatching {
             val queuedArr = JSONArray()
             items.forEach { queuedArr.put(it.toJson()) }
@@ -41,6 +44,9 @@ internal object DownloadQueueStore {
                 put("pausedIds", pausedArr)
                 put("items", queuedArr)
                 put("failed", failedArr)
+                if (autoCheckpoints.isNotEmpty()) put("autoCheckpoints", JSONObject().apply {
+                    autoCheckpoints.forEach { (key, checkpoint) -> put(key, checkpoint.toJson()) }
+                })
             }.toString().toByteArray(Charsets.UTF_8)
 
             // A process kill must never leave a half-written JSON queue.
@@ -54,8 +60,11 @@ internal object DownloadQueueStore {
                 atomic.failWrite(output)
                 throw error
             }
-        }
-    }
+            // AtomicFile logs some publication failures instead of throwing.
+            // For scheduled observations don't consume any IDs unless the full
+            // checkpoint and its candidate rows are independently readable.
+            if (confirmCommit) check(atomic.openRead().use { it.readBytes().contentEquals(payload) })
+        }.isSuccess
 
     fun restore(context: Context): DownloadQueueSnapshot? = runCatching {
         val atomic = AtomicFile(file(context))
@@ -77,12 +86,17 @@ internal object DownloadQueueStore {
             (0 until arr.length()).map { arr.getString(it) }.toSet()
         }.orEmpty()
 
+        val checkpoints = root.optJSONObject("autoCheckpoints")
         normalizeRestoredDownloadQueue(
             items = queued,
             failed = failures,
             paused = root.optBoolean("paused", false),
             pausedIds = pausedItems,
             isComplete = { Downloads.isComplete(context, it) },
-        )
+        ).copy(autoCheckpoints = checkpoints?.let { stored ->
+            stored.keys().asSequence().mapNotNull { key ->
+                stored.optJSONObject(key)?.let(AutoDownloadCheckpoint::fromJson)?.let { key to it }
+            }.toMap()
+        }.orEmpty())
     }.getOrNull()
 }

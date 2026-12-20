@@ -27,8 +27,10 @@ internal object ChapterUpdateSchedulePrefs {
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(FREQUENCY, 0))
 
     fun setFrequency(context: Context, frequency: ChapterUpdateFrequency) {
+        val wasEnabled = frequency(context) != ChapterUpdateFrequency.OFF
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putInt(FREQUENCY, frequency.hours).apply()
+        if (wasEnabled && frequency == ChapterUpdateFrequency.OFF) AutoDownloadPrefs.invalidateSchedule(context)
     }
 
     fun wifiOnly(context: Context): Boolean =

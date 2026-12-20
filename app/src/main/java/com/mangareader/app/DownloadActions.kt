@@ -9,6 +9,15 @@ internal fun queueSeriesDownloads(
     source: Source,
     chapters: List<Chapter>
 ): Int {
+    val added = DownloadQueue.enqueue(context, seriesDownloadItems(series, source, chapters))
+    if (added > 0) {
+        if (DownloadQueue.paused) DownloadQueue.setPaused(context, false)
+        DownloadService.start(context)
+    }
+    return added
+}
+
+internal fun seriesDownloadItems(series: Series?, source: Source, chapters: List<Chapter>): List<DownloadItem> {
     val seriesTitle = series?.title.orEmpty()
     val seriesId = series?.id.orEmpty()
     val cover = when (val value = series?.cover) {
@@ -17,28 +26,9 @@ internal fun queueSeriesDownloads(
         else -> ""
     }
 
-    val added = DownloadQueue.enqueue(
-        context,
-        chapters.map { chapter ->
-            DownloadItem(
-                sourceId = source.id,
-                chapterId = chapter.id,
-                chapterName = chapter.name,
-                seriesTitle = seriesTitle,
-                seriesId = seriesId,
-                cover = cover
-            )
-        }
-    )
-
-    if (added > 0) {
-        if (DownloadQueue.paused) {
-            DownloadQueue.setPaused(context, false)
-        }
-        DownloadService.start(context)
+    return chapters.map { chapter ->
+        DownloadItem(source.id, chapter.id, chapter.name, seriesTitle, seriesId, cover)
     }
-
-    return added
 }
 
 internal fun cancelSeriesDownloadsAction(

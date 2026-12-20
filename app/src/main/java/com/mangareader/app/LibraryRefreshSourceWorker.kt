@@ -34,11 +34,18 @@ internal class LibraryRefreshSourceWorker(
 
             LibraryRefresh.currentTitle = entry.title
             try {
+                val token = AutoDownloadPrefs.scheduledToken(context, entry.sourceId, entry.seriesId)
                 val series = src.restoreSeries(entry.seriesId, entry.title)
                     ?: throw IllegalStateException("Couldn't rebuild the series")
                 val chapters = src.listChapters(series)
 
                 if (chapters.isNotEmpty()) {
+                    if (token != null) {
+                        check(DownloadQueue.recordAutoDiscovery(context, entry, src, series, chapters, token)) {
+                            "Couldn't save scheduled download candidates"
+                        }
+                        ScheduledAutoDownloads.kick(context)
+                    }
                     // Capture the previous snapshot before replacing it. An
                     // empty snapshot is a baseline, never a signal to download
                     // the whole backlog on first enable/refresh.
@@ -65,7 +72,7 @@ internal class LibraryRefreshSourceWorker(
 
                     ChapterCache.save(context, entry.sourceId, entry.seriesId, chapters)
 
-                    if (src.supportsDownload &&
+                    if (token == null && src.supportsDownload &&
                         AutoDownloadPrefs.enabled(context, entry.sourceId, entry.seriesId) &&
                         previous.isNotEmpty() && AutoDownloadPrefs.networkAllowed(context)) {
                         val fresh = AutoDownloadPrefs.newChapters(
