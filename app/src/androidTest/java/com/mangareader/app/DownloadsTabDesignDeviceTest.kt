@@ -21,11 +21,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -72,6 +74,9 @@ class DownloadsTabDesignDeviceTest {
             var descending by mutableStateOf(true)
             var filter by mutableStateOf(DownloadsMediaFilter.ALL)
             var query by mutableStateOf("")
+            var searchOpen by mutableStateOf(false)
+            var warning by mutableStateOf<String?>(null)
+            var retries = 0
             var auditing by mutableStateOf(false)
             var pendingDelete by mutableStateOf<DownloadedSeries?>(null)
             var opened: DownloadedSeries? = null
@@ -82,13 +87,9 @@ class DownloadsTabDesignDeviceTest {
                     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         Column {
                             val visible = filterAndSortDownloads(entries, query, sort, descending, filter)
-                            val shown = summarizeDownloads(visible)
                             DownloadsHeader(
-                                seriesCount = total.seriesCount,
-                                downloadCount = total.downloadCount,
-                                totalSize = total.sizeBytes,
-                                queued = 0,
-                                failedCount = 0,
+                                queued = 2,
+                                failedCount = 1,
                                 onOpenQueue = { queueOpened = true },
                                 checkingOffline = false,
                                 onCheckOffline = {},
@@ -96,14 +97,28 @@ class DownloadsTabDesignDeviceTest {
                                 onAuditStorage = { auditing = true },
                             )
                             DownloadsTools(
+                                summary = downloadsSummaryLabel(total, previousSnapshot = false),
+                                showControls = true,
+                                searchOpen = searchOpen,
+                                onSearchToggle = { if (searchOpen) query = ""; searchOpen = !searchOpen },
+                                onSearchFocusChanged = {},
                                 query = query, onQueryChange = { query = it }, sortMode = sort,
                                 onSortModeChange = { sort = it }, descending = descending,
                                 onDescendingChange = { descending = it }, mediaFilter = filter,
                                 onMediaFilterChange = { filter = it },
-                                onClear = { query = ""; sort = DownloadsSortMode.SIZE; descending = true; filter = DownloadsMediaFilter.ALL },
-                                shownCount = visible.size, totalCount = entries.size,
-                                shownDownloadCount = shown.downloadCount, shownSize = shown.sizeBytes,
+                                onClear = {
+                                    query = ""
+                                    searchOpen = false
+                                    sort = DownloadsSortMode.SIZE
+                                    descending = true
+                                    filter = DownloadsMediaFilter.ALL
+                                },
                             )
+                            DownloadsProgress(false, null, false, false, auditing)
+                            DownloadsStatusBanner(warning, retryEnabled = !auditing) {
+                                retries++
+                                warning = null
+                            }
                             LazyColumn(modifier = Modifier.weight(1f)) {
                                 items(visible, key = { it.seriesId }) { entry ->
                                     DownloadsSeriesRow(
@@ -131,25 +146,45 @@ class DownloadsTabDesignDeviceTest {
             compose.onNodeWithText("Delete downloads").assertDoesNotExist()
             capture("downloads-tab.png")
 
-            compose.onNodeWithText("Queue").performClick()
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Retry verification").assertDoesNotExist()
+            compose.runOnIdle { warning = downloadsStatusMessage(DownloadsLoadState(unverifiedRecords = 21)) }
+            compose.onNodeWithText("21 saved chapter records need verification.").assertIsDisplayed()
+            capture("downloads-warning.png")
+            compose.onNodeWithContentDescription("Retry verification").performClick()
+            compose.runOnIdle { assertEquals(1, retries) }
+            compose.onNodeWithContentDescription("Retry verification").assertDoesNotExist()
+
+            compose.onNodeWithContentDescription("Download queue, 2 queued, 1 failed").performClick()
             compose.runOnIdle { check(queueOpened) }
             compose.onNodeWithText(big.title).performClick()
             compose.runOnIdle { assertEquals(big, opened) }
 
-            compose.onNodeWithText("Sort: Size ↓").performClick()
+            compose.onNodeWithContentDescription("Search downloads").performClick()
+            compose.onNode(hasSetTextAction()).assertIsDisplayed()
+            capture("downloads-search.png")
+            compose.onNode(hasSetTextAction()).performTextInput("Last Lantern")
+            compose.onNodeWithText(big.title).assertIsDisplayed()
+            compose.onNodeWithText(noArt.title).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Close search").performClick()
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            compose.runOnIdle { assertEquals("", query) }
+            compose.onNodeWithText(noArt.title).assertIsDisplayed()
+
+            compose.onNodeWithContentDescription("Sort: Size ↓").performClick()
             compose.onNodeWithText("Size").assertIsSelected()
             capture("downloads-sort.png")
             compose.onNodeWithText("Title").performClick()
-            compose.onNodeWithText("Sort: Title ↓").performClick()
+            compose.onNodeWithContentDescription("Sort: Title ↓").performClick()
             compose.onNodeWithText("Ascending ↑").performClick()
-            compose.onNodeWithText("Sort: Title ↑").assertIsDisplayed()
-            compose.onNodeWithText("Type: All").performClick()
+            compose.onNodeWithContentDescription("Sort: Title ↑").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Type: All").performClick()
             compose.onNodeWithText("Manga").performClick()
             compose.onNodeWithText(noArt.title).assertDoesNotExist()
-            compose.onNodeWithText("Sort: Title ↑").performClick()
+            compose.onNodeWithContentDescription("Sort: Title ↑").performClick()
             compose.onNodeWithText("Reset view").performClick()
-            compose.onNodeWithText("Type: All").assertIsDisplayed()
-            compose.onNodeWithText("Sort: Size ↓").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Type: All").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Sort: Size ↓").assertIsDisplayed()
 
             compose.onNodeWithContentDescription("Actions for ${big.title}").performClick()
             compose.onNodeWithText("Delete downloads").performClick()
@@ -161,9 +196,9 @@ class DownloadsTabDesignDeviceTest {
             compose.onNodeWithText("Delete").performClick()
             compose.runOnIdle { assertEquals(big, deleted) }
 
-            compose.onNodeWithText("Storage audit").performClick()
+            compose.onNodeWithContentDescription("Storage audit").performClick()
             compose.onNodeWithText("Auditing storage…").assertIsDisplayed()
-            compose.onNodeWithText("Check offline chapters").assertIsNotEnabled()
+            compose.onNodeWithContentDescription("Check offline chapters").assertIsNotEnabled()
             compose.onNodeWithContentDescription("Actions for ${big.title}").assertIsNotEnabled()
             capture("downloads-audit.png")
         } finally {
