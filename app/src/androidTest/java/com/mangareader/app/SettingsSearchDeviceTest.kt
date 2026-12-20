@@ -1,10 +1,13 @@
 package com.mangareader.app
 
 import android.os.ParcelFileDescriptor
+import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,6 +18,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -27,6 +32,7 @@ import org.junit.runner.RunWith
 class SettingsSearchDeviceTest {
     @get:Rule val compose = createComposeRule()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private lateinit var settingsView: View
 
     @Test fun findCbzJumpWithoutTogglingAndReturnToTheSameResults() {
         val original = DownloadFormatPrefs.saveAsCbz(instrumentation.targetContext)
@@ -37,6 +43,7 @@ class SettingsSearchDeviceTest {
         result.assertIsDisplayed()
         capture("results")
         result.performClick()
+        awaitKeyboardHidden()
         val anchor = awaitTarget(SettingsSearchTarget.CBZ)
         anchor.assertIsDisplayed()
         compose.onNodeWithText("Search result").assertIsDisplayed()
@@ -72,6 +79,8 @@ class SettingsSearchDeviceTest {
 
     private fun openSettings(narrow: Boolean = false) {
         compose.setContent {
+            val view = LocalView.current
+            SideEffect { settingsView = view }
             MaterialTheme(colorScheme = yomuColorScheme(), typography = YomuTypography, shapes = YomuShapes) {
                 Box(modifier = if (narrow) Modifier.height(320.dp) else Modifier) {
                     SettingsScreen(onBack = {}, onOpenDownloadQueue = { error("Search must not open the queue") }, onOpenUpdateSeries = {})
@@ -90,6 +99,15 @@ class SettingsSearchDeviceTest {
 
     private fun awaitTarget(target: SettingsSearchTarget) = compose.onNodeWithTag("settings-search-target-${target.name}")
         .also { node -> compose.waitUntil(6_000) { runCatching { node.isDisplayed() }.getOrDefault(false) } }
+
+    private fun awaitKeyboardHidden() {
+        // Compose can settle before the independent Android IME surface moves.
+        compose.waitUntil(6_000) {
+            compose.runOnIdle {
+                ViewCompat.getRootWindowInsets(settingsView)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+            }
+        }
+    }
 
     private fun capture(name: String) {
         compose.waitForIdle()
