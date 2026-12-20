@@ -84,23 +84,25 @@ internal fun AppearanceSettings() {
     val context = LocalContext.current
 
     SettingsColumn {
-        SectionHeader("Theme")
+        SettingsSearchAnchor(SettingsSearchTarget.THEME) {
+            SectionHeader(SettingsSearchTarget.THEME.label)
 
-        // Segmented control, not three chips: System/Light/Dark are one mutually
-        // exclusive choice, and the connected pill is how SY (and Material) show
-        // that. Chips read as independent toggles.
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-        ) {
-            ThemeMode.entries.forEachIndexed { index, m ->
-                SegmentedButton(
-                    selected = AppTheme.mode == m,
-                    onClick = { AppTheme.setMode(context, m) },
-                    shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size),
-                    label = { Text(m.label) }
-                )
+            // Segmented control, not three chips: System/Light/Dark are one mutually
+            // exclusive choice, and the connected pill is how SY (and Material) show
+            // that. Chips read as independent toggles.
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                ThemeMode.entries.forEachIndexed { index, m ->
+                    SegmentedButton(
+                        selected = AppTheme.mode == m,
+                        onClick = { AppTheme.setMode(context, m) },
+                        shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size),
+                        label = { Text(m.label) }
+                    )
+                }
             }
         }
 
@@ -136,13 +138,15 @@ internal fun AppearanceSettings() {
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        PrefSwitchRow(
-            title = "Pure black dark mode",
-            checked = AppTheme.amoled,
-            summary = "True black backgrounds in dark mode. Saves battery on " +
-                "OLED screens; no effect on a light theme.",
-            onChange = { AppTheme.setAmoled(context, it) }
-        )
+        SettingsSearchAnchor(SettingsSearchTarget.AMOLED) {
+            PrefSwitchRow(
+                title = SettingsSearchTarget.AMOLED.label,
+                checked = AppTheme.amoled,
+                summary = "True black backgrounds in dark mode. Saves battery on " +
+                    "OLED screens; no effect on a light theme.",
+                onChange = { AppTheme.setAmoled(context, it) }
+            )
+        }
     }
 }
 

@@ -87,21 +87,25 @@ internal fun PrivacySettings() {
 
     SettingsColumn {
         SectionHeader("Privacy")
-        PrefSwitchRow(
-            title = "Incognito mode",
-            checked = incognito,
-            summary = "Pause reading-history logging"
-        ) {
-            incognito = it
-            prefs(context).edit().putBoolean("incognito", it).apply()
+        SettingsSearchAnchor(SettingsSearchTarget.INCOGNITO) {
+            PrefSwitchRow(
+                title = SettingsSearchTarget.INCOGNITO.label,
+                checked = incognito,
+                summary = "Pause reading-history logging"
+            ) {
+                incognito = it
+                prefs(context).edit().putBoolean("incognito", it).apply()
+            }
         }
-        PrefSwitchRow(
-            title = "Secure screen",
-            checked = secure,
-            summary = "Blank the app in recents and block screenshots"
-        ) {
-            secure = it
-            AppTheme.setSecureScreen(context, it)
+        SettingsSearchAnchor(SettingsSearchTarget.SECURE_SCREEN) {
+            PrefSwitchRow(
+                title = SettingsSearchTarget.SECURE_SCREEN.label,
+                checked = secure,
+                summary = "Blank the app in recents and block screenshots"
+            ) {
+                secure = it
+                AppTheme.setSecureScreen(context, it)
+            }
         }
         PrefNote(
             "Secure screen takes effect immediately and is reapplied on every " +

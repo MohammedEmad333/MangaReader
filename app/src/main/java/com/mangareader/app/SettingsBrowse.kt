@@ -46,50 +46,58 @@ internal fun BrowseSettings() {
 
     SettingsColumn {
         SectionHeader("Extensions")
-        SettingsActionCard(
-            title = "Extension repositories",
-            summary = when (repoCount) {
-                null -> "Checking repositories…"
-                0 -> "None added"
-                1 -> "1 repository"
-                else -> "$repoCount repositories"
-            },
-            onClick = { showRepos = true },
-        )
+        SettingsSearchAnchor(SettingsSearchTarget.REPOSITORIES) {
+            SettingsActionCard(
+                title = SettingsSearchTarget.REPOSITORIES.label,
+                summary = when (repoCount) {
+                    null -> "Checking repositories…"
+                    0 -> "None added"
+                    1 -> "1 repository"
+                    else -> "$repoCount repositories"
+                },
+                onClick = { showRepos = true },
+            )
+        }
 
         SectionHeader("Content")
-        PrefSwitchRow(
-            title = "Show 18+ sources",
-            checked = showNsfw,
-            summary = "Hides adult sources and extensions from Browse and search",
-        ) {
-            showNsfw = it
-            SourcePrefs.setShowNsfw(context, it)
+        SettingsSearchAnchor(SettingsSearchTarget.ADULT_SOURCES) {
+            PrefSwitchRow(
+                title = SettingsSearchTarget.ADULT_SOURCES.label,
+                checked = showNsfw,
+                summary = "Hides adult sources and extensions from Browse and search",
+            ) {
+                showNsfw = it
+                SourcePrefs.setShowNsfw(context, it)
+            }
         }
         PrefNote(
             "This hides them from the Sources list, the Extensions list and " +
                 "global search. It does not remove anything already in your " +
                 "library, and it isn't a lock — the switch is right here."
         )
-        SettingsActionCard(
-            title = "Unclassified sources",
-            summary = when (unclassifiedCount) {
-                null -> "Checking library…"
-                0 -> "Every source in your library is classified"
-                1 -> "1 source in your library, 18+ unknown"
-                else -> "$unclassifiedCount sources in your library, 18+ unknown"
-            },
-            onClick = { showUnclassified = true },
-        )
+        SettingsSearchAnchor(SettingsSearchTarget.UNCLASSIFIED_SOURCES) {
+            SettingsActionCard(
+                title = SettingsSearchTarget.UNCLASSIFIED_SOURCES.label,
+                summary = when (unclassifiedCount) {
+                    null -> "Checking library…"
+                    0 -> "Every source in your library is classified"
+                    1 -> "1 source in your library, 18+ unknown"
+                    else -> "$unclassifiedCount sources in your library, 18+ unknown"
+                },
+                onClick = { showUnclassified = true },
+            )
+        }
 
         SectionHeader("Global search")
-        PrefSwitchRow(
-            title = "Pinned sources only",
-            checked = pinnedOnly,
-            summary = "Falls back to every source when nothing is pinned",
-        ) {
-            pinnedOnly = it
-            SourcePrefs.setPinnedOnlySearch(context, it)
+        SettingsSearchAnchor(SettingsSearchTarget.PINNED_SEARCH) {
+            PrefSwitchRow(
+                title = SettingsSearchTarget.PINNED_SEARCH.label,
+                checked = pinnedOnly,
+                summary = "Falls back to every source when nothing is pinned",
+            ) {
+                pinnedOnly = it
+                SourcePrefs.setPinnedOnlySearch(context, it)
+            }
         }
         PrefNote(
             "Hiding individual sources and whole languages stays under " +

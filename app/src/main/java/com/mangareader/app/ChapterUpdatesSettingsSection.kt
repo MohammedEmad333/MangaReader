@@ -45,34 +45,38 @@ internal fun ChapterUpdatesSettingsSection(onOpenUpdateSeries: (ChapterUpdateEve
     }
 
     SectionHeader("New chapters")
-    PrefSwitchRow(
-        title = "Notify when new chapters are detected",
-        checked = notificationsEnabled,
-        summary = "Off by default. Alerts are shown only for newly discovered chapters.",
-        onChange = { enabled ->
-            if (enabled && Build.VERSION.SDK_INT >= 33 &&
-                !ChapterUpdateNotifier.permissionGranted(context)
-            ) {
-                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-                notificationsEnabled = enabled
-                ChapterUpdateNotificationPrefs.setEnabled(context, enabled)
-            }
-        },
-    )
-    ListItem(
-        headlineContent = { Text("Detected chapter updates") },
-        supportingContent = {
-            Text(chapterUpdatesCountLabel(events.size))
-        },
-        trailingContent = {
-            TextButton(onClick = {
-                events = ChapterUpdateJournal.list(context)
-                updateSearch = ""
-                showHistory = true
-            }) { Text("View") }
-        },
-    )
+    SettingsSearchAnchor(SettingsSearchTarget.UPDATE_NOTIFICATIONS) {
+        PrefSwitchRow(
+            title = SettingsSearchTarget.UPDATE_NOTIFICATIONS.label,
+            checked = notificationsEnabled,
+            summary = "Off by default. Alerts are shown only for newly discovered chapters.",
+            onChange = { enabled ->
+                if (enabled && Build.VERSION.SDK_INT >= 33 &&
+                    !ChapterUpdateNotifier.permissionGranted(context)
+                ) {
+                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    notificationsEnabled = enabled
+                    ChapterUpdateNotificationPrefs.setEnabled(context, enabled)
+                }
+            },
+        )
+    }
+    SettingsSearchAnchor(SettingsSearchTarget.DETECTED_UPDATES) {
+        ListItem(
+            headlineContent = { Text(SettingsSearchTarget.DETECTED_UPDATES.label) },
+            supportingContent = {
+                Text(chapterUpdatesCountLabel(events.size))
+            },
+            trailingContent = {
+                TextButton(onClick = {
+                    events = ChapterUpdateJournal.list(context)
+                    updateSearch = ""
+                    showHistory = true
+                }) { Text("View") }
+            },
+        )
+    }
 
     if (showHistory) {
         AlertDialog(

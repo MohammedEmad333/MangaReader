@@ -117,18 +117,22 @@ internal fun AdvancedSettings() {
         )
 
         SectionHeader("Network")
-        SettingsActionCard(
-            title = "Clear cookies",
-            summary = "Signs out of every source and drops Cloudflare clearance",
-            onClick = { confirmCookies = true },
-        )
+        SettingsSearchAnchor(SettingsSearchTarget.COOKIES) {
+            SettingsActionCard(
+                title = SettingsSearchTarget.COOKIES.label,
+                summary = "Signs out of every source and drops Cloudflare clearance",
+                onClick = { confirmCookies = true },
+            )
+        }
 
         SectionHeader("About")
-        SettingsActionCard(
-            title = "Yomu",
-            summary = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})" +
-                if (BuildConfig.BUILD_TYPE != "release") " · ${BuildConfig.BUILD_TYPE}" else "",
-        )
+        SettingsSearchAnchor(SettingsSearchTarget.APP_VERSION) {
+            SettingsActionCard(
+                title = SettingsSearchTarget.APP_VERSION.label,
+                summary = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})" +
+                    if (BuildConfig.BUILD_TYPE != "release") " · ${BuildConfig.BUILD_TYPE}" else "",
+            )
+        }
         SettingsActionCard(
             title = "Sources",
             summary = "Tachiyomi / Mihon extension APKs, plus local folders",
