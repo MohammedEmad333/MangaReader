@@ -24,14 +24,16 @@ internal fun DataStorageLocationSection(
 ) {
     SectionHeader("Storage location")
 
-    DataActionCard(
-        title = locationLabel,
-        summary = if (moving) "Moving chapters…" else "Chapter downloads and automatic backups",
-        actionLabel = "Change",
-        enabled = !moving,
-        onAction = onChooseLocation,
-        onRowClick = onChooseLocation,
-    )
+    SettingsSearchAnchor(SettingsSearchTarget.STORAGE_LOCATION) {
+        DataActionCard(
+            title = locationLabel,
+            summary = if (moving) "Moving chapters…" else "Chapter downloads and automatic backups",
+            actionLabel = "Change",
+            enabled = !moving,
+            onAction = onChooseLocation,
+            onRowClick = onChooseLocation,
+        )
+    }
 
     if (customDir != null && !active) {
         PrefNote(
@@ -51,13 +53,15 @@ internal fun DataStorageLocationSection(
         )
     }
 
-    DataActionCard(
-        title = "Import Tachiyomi backup",
-        summary = "Library, categories, read state and history from a .tachibk file",
-        actionLabel = "Scan",
-        enabled = !reorganising && !moving,
-        onAction = onImport,
-    )
+    SettingsSearchAnchor(SettingsSearchTarget.IMPORT_BACKUP) {
+        DataActionCard(
+            title = SettingsSearchTarget.IMPORT_BACKUP.label,
+            summary = "Library, categories, read state and history from a .tachibk file",
+            actionLabel = "Scan",
+            enabled = !reorganising && !moving,
+            onAction = onImport,
+        )
+    }
 
     DataActionCard(
         title = "Reorganise downloads",
@@ -95,31 +99,33 @@ internal fun DataBackupSettingsSection(
     onRestoreBackup: () -> Unit,
     onFrequencyChange: (BackupFrequency) -> Unit,
 ) {
-    SectionHeader("Backup and restore")
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    SettingsSearchAnchor(SettingsSearchTarget.BACKUP_RESTORE) {
+        SectionHeader(SettingsSearchTarget.BACKUP_RESTORE.label)
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
-            OutlinedButton(
-                enabled = !busy,
-                onClick = onCreateBackup,
-                modifier = Modifier.weight(1f),
+            Row(
+                modifier = Modifier.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Create backup")
-            }
-            OutlinedButton(
-                enabled = !busy,
-                onClick = onRestoreBackup,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Restore backup")
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = onCreateBackup,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Create backup")
+                }
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = onRestoreBackup,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Restore backup")
+                }
             }
         }
     }
@@ -129,21 +135,23 @@ internal fun DataBackupSettingsSection(
             "on any device with that password. Yomu cannot recover a forgotten password.",
     )
 
-    SectionHeader("Automatic backup frequency")
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-            PrefChipRow(
-                label = "Frequency",
-                options = BackupFrequency.entries.map { it.label },
-                selected = BackupFrequency.entries.indexOf(frequency),
-                onSelect = { onFrequencyChange(BackupFrequency.entries[it]) },
-            )
+    SettingsSearchAnchor(SettingsSearchTarget.BACKUP_FREQUENCY) {
+        SectionHeader(SettingsSearchTarget.BACKUP_FREQUENCY.label)
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                PrefChipRow(
+                    label = "Frequency",
+                    options = BackupFrequency.entries.map { it.label },
+                    selected = BackupFrequency.entries.indexOf(frequency),
+                    onSelect = { onFrequencyChange(BackupFrequency.entries[it]) },
+                )
+            }
         }
     }
 
@@ -173,13 +181,15 @@ internal fun DataBackupSettingsSection(
         )
     }
 
-    DataActionCard(
-        title = "Check saved backup files",
-        summary = "Verify older backups and identify unreadable or damaged files without deleting anything.",
-        actionLabel = "Check",
-        enabled = !busy,
-        onAction = onCheckSavedBackups,
-    )
+    SettingsSearchAnchor(SettingsSearchTarget.CHECK_BACKUPS) {
+        DataActionCard(
+            title = SettingsSearchTarget.CHECK_BACKUPS.label,
+            summary = "Verify older backups and identify unreadable or damaged files without deleting anything.",
+            actionLabel = "Check",
+            enabled = !busy,
+            onAction = onCheckSavedBackups,
+        )
+    }
 
     DataActionCard(
         title = "Last automatic backup",

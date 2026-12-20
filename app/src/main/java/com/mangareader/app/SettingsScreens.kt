@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,7 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /** One page of settings. Order is the order of the index. */
-private enum class SettingsSection(
+internal enum class SettingsSection(
     val title: String,
     val glyph: String,
     val summary: String,
@@ -44,22 +45,44 @@ internal fun SettingsScreen(
     onOpenUpdateSeries: (ChapterUpdateEvent) -> Unit,
 ) {
     var openSection by rememberSaveable { mutableStateOf("") }
+    var targetId by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val section = SettingsSection.entries.firstOrNull { it.name == openSection }
-    val up: () -> Unit = { if (section != null) openSection = "" else onBack() }
+    val target = SettingsSearchTarget.entries.firstOrNull { it.name == targetId && it.section == section }
+    val up: () -> Unit = {
+        when {
+            section != null -> { openSection = ""; targetId = "" }
+            query.isNotEmpty() -> query = ""
+            else -> onBack()
+        }
+    }
     BackHandler { up() }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SettingsTopBar(title = section?.title ?: "Settings", onBack = up)
-        when (section) {
-            null -> SettingsIndex(onOpen = { openSection = it.name })
-            SettingsSection.APPEARANCE -> AppearanceSettings()
-            SettingsSection.LIBRARY -> LibrarySettings(onOpenUpdateSeries)
-            SettingsSection.READER -> ReaderDefaultsSettings()
-            SettingsSection.DOWNLOADS -> DownloadSettings(onOpenDownloadQueue)
-            SettingsSection.BROWSE -> BrowseSettings()
-            SettingsSection.DATA -> DataSettings()
-            SettingsSection.PRIVACY -> PrivacySettings()
-            SettingsSection.ADVANCED -> AdvancedSettings()
+        if (section == null) {
+            SettingsSearchField(query, onQueryChange = { query = it.take(160) })
+            if (query.isBlank()) {
+                SettingsIndex(onOpen = { openSection = it.name; targetId = "" })
+            } else {
+                SettingsSearchResults(query) { match ->
+                    targetId = match.name
+                    openSection = match.section.name
+                }
+            }
+        } else {
+            CompositionLocalProvider(LocalSettingsSearchTarget provides target) {
+                when (section) {
+                    SettingsSection.APPEARANCE -> AppearanceSettings()
+                    SettingsSection.LIBRARY -> LibrarySettings(onOpenUpdateSeries)
+                    SettingsSection.READER -> ReaderDefaultsSettings()
+                    SettingsSection.DOWNLOADS -> DownloadSettings(onOpenDownloadQueue)
+                    SettingsSection.BROWSE -> BrowseSettings()
+                    SettingsSection.DATA -> DataSettings()
+                    SettingsSection.PRIVACY -> PrivacySettings()
+                    SettingsSection.ADVANCED -> AdvancedSettings()
+                }
+            }
         }
     }
 }

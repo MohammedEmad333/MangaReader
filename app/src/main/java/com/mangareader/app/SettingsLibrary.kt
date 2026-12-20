@@ -36,15 +36,17 @@ internal fun LibrarySettings(onOpenUpdateSeries: (ChapterUpdateEvent) -> Unit) {
     SettingsColumn {
         SectionHeader("Display")
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            PrefChipRow(
-                label = "Cover size",
-                options = sizes.map { it.replaceFirstChar { c -> c.uppercase() } },
-                selected = sizes.indexOf(coverSize).coerceAtLeast(0),
-                onSelect = {
-                    coverSize = sizes[it]
-                    prefs(context).edit().putString("cover_size", sizes[it]).apply()
-                },
-            )
+            SettingsSearchAnchor(SettingsSearchTarget.COVER_SIZE) {
+                PrefChipRow(
+                    label = SettingsSearchTarget.COVER_SIZE.label,
+                    options = sizes.map { it.replaceFirstChar { c -> c.uppercase() } },
+                    selected = sizes.indexOf(coverSize).coerceAtLeast(0),
+                    onSelect = {
+                        coverSize = sizes[it]
+                        prefs(context).edit().putString("cover_size", sizes[it]).apply()
+                    },
+                )
+            }
         }
         PrefNote(
             "Applies to per-source browsing. The library grid has its own " +
@@ -52,16 +54,18 @@ internal fun LibrarySettings(onOpenUpdateSeries: (ChapterUpdateEvent) -> Unit) {
         )
 
         SectionHeader("Categories")
-        SettingsActionCard(
-            title = "Edit categories",
-            summary = when (categoryCount) {
-                null -> "Loading…"
-                0 -> "None yet"
-                1 -> "1 category"
-                else -> "$categoryCount categories"
-            },
-            onClick = { showCategories = true },
-        )
+        SettingsSearchAnchor(SettingsSearchTarget.CATEGORIES) {
+            SettingsActionCard(
+                title = SettingsSearchTarget.CATEGORIES.label,
+                summary = when (categoryCount) {
+                    null -> "Loading…"
+                    0 -> "None yet"
+                    1 -> "1 category"
+                    else -> "$categoryCount categories"
+                },
+                onClick = { showCategories = true },
+            )
+        }
         SettingsActionCard(
             title = "Saved series",
             summary = entryCount?.let { "$it in the library" } ?: "Loading…",

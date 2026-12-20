@@ -20,60 +20,80 @@ internal fun ReaderDefaultsSettings() {
     SettingsColumn {
         SectionHeader("Layout")
         SettingsPanel {
-            PrefChipRow(
-                label = "Reading mode",
-                options = ReaderMode.entries.map { it.label },
-                selected = ReaderMode.entries.indexOf(settings.mode),
-                onSelect = { update(settings.copy(mode = ReaderMode.entries[it])) },
-            )
-            PrefChipRow(
-                label = "Rotation",
-                options = ReaderRotation.entries.map { it.label },
-                selected = ReaderRotation.entries.indexOf(settings.rotation),
-                onSelect = { update(settings.copy(rotation = ReaderRotation.entries[it])) },
-            )
-            PrefSliderRow(
-                label = "Side padding",
-                value = settings.sidePadding.toFloat(),
-                valueLabel = "${settings.sidePadding}%",
-                range = 0f..25f,
-                steps = 4,
-                onChange = { update(settings.copy(sidePadding = it.toInt())) },
-            )
+            SettingsSearchAnchor(SettingsSearchTarget.READING_MODE) {
+                PrefChipRow(
+                    label = SettingsSearchTarget.READING_MODE.label,
+                    options = ReaderMode.entries.map { it.label },
+                    selected = ReaderMode.entries.indexOf(settings.mode),
+                    onSelect = { update(settings.copy(mode = ReaderMode.entries[it])) },
+                )
+            }
+            SettingsSearchAnchor(SettingsSearchTarget.ROTATION) {
+                PrefChipRow(
+                    label = SettingsSearchTarget.ROTATION.label,
+                    options = ReaderRotation.entries.map { it.label },
+                    selected = ReaderRotation.entries.indexOf(settings.rotation),
+                    onSelect = { update(settings.copy(rotation = ReaderRotation.entries[it])) },
+                )
+            }
+            SettingsSearchAnchor(SettingsSearchTarget.SIDE_PADDING) {
+                PrefSliderRow(
+                    label = SettingsSearchTarget.SIDE_PADDING.label,
+                    value = settings.sidePadding.toFloat(),
+                    valueLabel = "${settings.sidePadding}%",
+                    range = 0f..25f,
+                    steps = 4,
+                    onChange = { update(settings.copy(sidePadding = it.toInt())) },
+                )
+            }
         }
 
         SectionHeader("Screen")
         SettingsPanel {
-            PrefChipRow(
-                label = "Background",
-                options = ReaderBackground.entries.map { it.label },
-                selected = ReaderBackground.entries.indexOf(settings.background),
-                onSelect = { update(settings.copy(background = ReaderBackground.entries[it])) },
-            )
+            SettingsSearchAnchor(SettingsSearchTarget.READER_BACKGROUND) {
+                PrefChipRow(
+                    label = SettingsSearchTarget.READER_BACKGROUND.label,
+                    options = ReaderBackground.entries.map { it.label },
+                    selected = ReaderBackground.entries.indexOf(settings.background),
+                    onSelect = { update(settings.copy(background = ReaderBackground.entries[it])) },
+                )
+            }
         }
-        PrefSwitchRow("Show page number", settings.showPageNumber) {
-            update(settings.copy(showPageNumber = it))
+        SettingsSearchAnchor(SettingsSearchTarget.PAGE_NUMBERS) {
+            PrefSwitchRow(SettingsSearchTarget.PAGE_NUMBERS.label, settings.showPageNumber) {
+                update(settings.copy(showPageNumber = it))
+            }
         }
-        PrefSwitchRow("Fullscreen", settings.fullscreen) {
-            update(settings.copy(fullscreen = it))
+        SettingsSearchAnchor(SettingsSearchTarget.FULLSCREEN) {
+            PrefSwitchRow(SettingsSearchTarget.FULLSCREEN.label, settings.fullscreen) {
+                update(settings.copy(fullscreen = it))
+            }
         }
-        PrefSwitchRow("Keep screen on", settings.keepScreenOn) {
-            update(settings.copy(keepScreenOn = it))
+        SettingsSearchAnchor(SettingsSearchTarget.KEEP_AWAKE) {
+            PrefSwitchRow(SettingsSearchTarget.KEEP_AWAKE.label, settings.keepScreenOn) {
+                update(settings.copy(keepScreenOn = it))
+            }
         }
 
         SectionHeader("Colour")
-        PrefSwitchRow("Grayscale", settings.grayscale) {
-            update(settings.copy(grayscale = it))
+        SettingsSearchAnchor(SettingsSearchTarget.GRAYSCALE) {
+            PrefSwitchRow(SettingsSearchTarget.GRAYSCALE.label, settings.grayscale) {
+                update(settings.copy(grayscale = it))
+            }
         }
-        PrefSwitchRow("Invert colours", settings.inverted) {
-            update(settings.copy(inverted = it))
+        SettingsSearchAnchor(SettingsSearchTarget.INVERT_COLORS) {
+            PrefSwitchRow(SettingsSearchTarget.INVERT_COLORS.label, settings.inverted) {
+                update(settings.copy(inverted = it))
+            }
         }
-        PrefSwitchRow(
-            title = "Custom brightness",
-            checked = settings.customBrightness,
-            summary = "Off means the system brightness applies",
-        ) {
-            update(settings.copy(customBrightness = it))
+        SettingsSearchAnchor(SettingsSearchTarget.BRIGHTNESS) {
+            PrefSwitchRow(
+                title = SettingsSearchTarget.BRIGHTNESS.label,
+                checked = settings.customBrightness,
+                summary = "Off means the system brightness applies",
+            ) {
+                update(settings.copy(customBrightness = it))
+            }
         }
         if (settings.customBrightness) {
             SettingsPanel {

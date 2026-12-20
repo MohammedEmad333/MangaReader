@@ -43,89 +43,101 @@ internal fun DownloadSettings(onOpenDownloadQueue: () -> Unit) {
 
     SettingsColumn {
         SectionHeader("Queue")
-        SettingsActionCard(
-            title = "Download queue",
-            summary = when {
-                failed > 0 && queued > 0 -> "$queued waiting · $failed failed"
-                failed > 0 -> "$failed failed"
-                queued == 0 -> "Nothing queued"
-                DownloadQueue.paused -> "$queued waiting · paused"
-                scheduled == queued && DownloadQueue.activeId == null -> "$scheduled scheduled"
-                queued == 1 && DownloadQueue.activeId != null -> "1 chapter downloading"
-                queued == 1 -> "1 chapter queued"
-                else -> "$queued chapters queued"
-            },
-            onClick = onOpenDownloadQueue,
-        )
+        SettingsSearchAnchor(SettingsSearchTarget.DOWNLOAD_QUEUE) {
+            SettingsActionCard(
+                title = SettingsSearchTarget.DOWNLOAD_QUEUE.label,
+                summary = when {
+                    failed > 0 && queued > 0 -> "$queued waiting · $failed failed"
+                    failed > 0 -> "$failed failed"
+                    queued == 0 -> "Nothing queued"
+                    DownloadQueue.paused -> "$queued waiting · paused"
+                    scheduled == queued && DownloadQueue.activeId == null -> "$scheduled scheduled"
+                    queued == 1 && DownloadQueue.activeId != null -> "1 chapter downloading"
+                    queued == 1 -> "1 chapter queued"
+                    else -> "$queued chapters queued"
+                },
+                onClick = onOpenDownloadQueue,
+            )
+        }
 
         SectionHeader("Automatic downloads")
-        PrefSwitchRow(
-            title = "Download after scheduled checks",
-            checked = scheduledAutoDownloads,
-            summary = if (chapterCheckFrequency == ChapterUpdateFrequency.OFF) {
-                "Set a chapter check frequency in Library settings to use this."
-            } else {
-                "Saves new manga chapters in the background for titles you've opted in."
-            },
-            onChange = { value ->
-                scheduledAutoDownloads = value
-                AutoDownloadPrefs.setScheduledEnabled(context, value)
-                ScheduledAutoDownloads.settingsChanged(context)
-            },
-        )
+        SettingsSearchAnchor(SettingsSearchTarget.BACKGROUND_DOWNLOADS) {
+            PrefSwitchRow(
+                title = SettingsSearchTarget.BACKGROUND_DOWNLOADS.label,
+                checked = scheduledAutoDownloads,
+                summary = if (chapterCheckFrequency == ChapterUpdateFrequency.OFF) {
+                    "Set a chapter check frequency in Library settings to use this."
+                } else {
+                    "Saves new manga chapters in the background for titles you've opted in."
+                },
+                onChange = { value ->
+                    scheduledAutoDownloads = value
+                    AutoDownloadPrefs.setScheduledEnabled(context, value)
+                    ScheduledAutoDownloads.settingsChanged(context)
+                },
+            )
+        }
         PrefNote("The first check sets a baseline without saving older chapters. " +
             "Android may delay checks, and force-stopping Yomu stops background work until you open it again.")
-        PrefSwitchRow(
-            title = "Wi-Fi only",
-            checked = autoDownloadWifiOnly,
-            summary = "Scheduled downloads wait for unmetered Wi-Fi when this is on.",
-            onChange = { value ->
-                autoDownloadWifiOnly = value
-                AutoDownloadPrefs.setWifiOnly(context, value)
-                if (scheduledAutoDownloads) ScheduledAutoDownloads.settingsChanged(context, networkChanged = true)
-            },
-        )
-        SettingsActionCard(
-            title = "New chapters per series",
-            summary = autoDownloadLimit.label,
-            onClick = {
-                val next = autoDownloadLimit.next()
-                autoDownloadLimit = next
-                AutoDownloadPrefs.setLimit(context, next)
-            },
-        )
+        SettingsSearchAnchor(SettingsSearchTarget.DOWNLOAD_WIFI) {
+            PrefSwitchRow(
+                title = SettingsSearchTarget.DOWNLOAD_WIFI.label,
+                checked = autoDownloadWifiOnly,
+                summary = "Scheduled downloads wait for unmetered Wi-Fi when this is on.",
+                onChange = { value ->
+                    autoDownloadWifiOnly = value
+                    AutoDownloadPrefs.setWifiOnly(context, value)
+                    if (scheduledAutoDownloads) ScheduledAutoDownloads.settingsChanged(context, networkChanged = true)
+                },
+            )
+        }
+        SettingsSearchAnchor(SettingsSearchTarget.DOWNLOAD_CAP) {
+            SettingsActionCard(
+                title = SettingsSearchTarget.DOWNLOAD_CAP.label,
+                summary = autoDownloadLimit.label,
+                onClick = {
+                    val next = autoDownloadLimit.next()
+                    autoDownloadLimit = next
+                    AutoDownloadPrefs.setLimit(context, next)
+                },
+            )
+        }
         PrefNote(
             "Opt in to automatic downloads from a manga title’s ⋮ menu."
         )
 
         SectionHeader("Format")
-        PrefSwitchRow(
-            title = "Save new manga downloads as CBZ",
-            checked = saveAsCbz,
-            summary = "Saves each new chapter as one archive. Existing downloads and the current queue keep their format.",
-            onChange = { value ->
-                DownloadFormatPrefs.setSaveAsCbz(context, value)
-                saveAsCbz = value
-            },
-        )
+        SettingsSearchAnchor(SettingsSearchTarget.CBZ) {
+            PrefSwitchRow(
+                title = SettingsSearchTarget.CBZ.label,
+                checked = saveAsCbz,
+                summary = "Saves each new chapter as one archive. Existing downloads and the current queue keep their format.",
+                onChange = { value ->
+                    DownloadFormatPrefs.setSaveAsCbz(context, value)
+                    saveAsCbz = value
+                },
+            )
+        }
 
         SectionHeader("On device")
-        SettingsActionCard(
-            title = "Downloaded chapters",
-            summary = if (deleting) {
-                "Deleting…"
-            } else {
-                storageLine(use?.downloadCount, use?.downloads, "chapters")
-            },
-            trailing = {
-                when {
-                    deleting -> TextButton(onClick = {}, enabled = false) { Text("Deleting…") }
-                    (use?.downloadCount ?: 0) > 0 -> {
-                        TextButton(onClick = { confirmDelete = true }) { Text("Delete all") }
+        SettingsSearchAnchor(SettingsSearchTarget.SAVED_DOWNLOADS) {
+            SettingsActionCard(
+                title = SettingsSearchTarget.SAVED_DOWNLOADS.label,
+                summary = if (deleting) {
+                    "Deleting…"
+                } else {
+                    storageLine(use?.downloadCount, use?.downloads, "chapters")
+                },
+                trailing = {
+                    when {
+                        deleting -> TextButton(onClick = {}, enabled = false) { Text("Deleting…") }
+                        (use?.downloadCount ?: 0) > 0 -> {
+                            TextButton(onClick = { confirmDelete = true }) { Text("Delete all") }
+                        }
                     }
-                }
-            },
-        )
+                },
+            )
+        }
         PrefNote(
             "Downloads live in the app's own storage, so only this button and " +
                 "uninstalling reclaim them — the system won't evict them the way " +

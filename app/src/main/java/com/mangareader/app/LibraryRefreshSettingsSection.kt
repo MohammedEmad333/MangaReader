@@ -86,26 +86,30 @@ internal fun LibraryRefreshSettingsSection() {
     }
 
     SectionHeader("Automatic chapter checks")
-    ListItem(
-        headlineContent = { Text("Check frequency") },
-        supportingContent = { Text(scheduleFrequency.label) },
-        modifier = Modifier.clickable {
-            scheduleFrequency = scheduleFrequency.next()
-            ChapterUpdateSchedulePrefs.setFrequency(context, scheduleFrequency)
-            ScheduledAutoDownloads.settingsChanged(context)
-            ChapterUpdateScheduler.schedule(context)
-        },
-    )
-    PrefSwitchRow(
-        title = "Wi-Fi only for scheduled checks",
-        checked = scheduleWifiOnly,
-        summary = "Schedule checks only over Wi-Fi.",
-        onChange = {
-            scheduleWifiOnly = it
-            ChapterUpdateSchedulePrefs.setWifiOnly(context, it)
-            ChapterUpdateScheduler.schedule(context)
-        },
-    )
+    SettingsSearchAnchor(SettingsSearchTarget.CHECK_FREQUENCY) {
+        ListItem(
+            headlineContent = { Text(SettingsSearchTarget.CHECK_FREQUENCY.label) },
+            supportingContent = { Text(scheduleFrequency.label) },
+            modifier = Modifier.clickable {
+                scheduleFrequency = scheduleFrequency.next()
+                ChapterUpdateSchedulePrefs.setFrequency(context, scheduleFrequency)
+                ScheduledAutoDownloads.settingsChanged(context)
+                ChapterUpdateScheduler.schedule(context)
+            },
+        )
+    }
+    SettingsSearchAnchor(SettingsSearchTarget.CHECK_WIFI) {
+        PrefSwitchRow(
+            title = SettingsSearchTarget.CHECK_WIFI.label,
+            checked = scheduleWifiOnly,
+            summary = "Schedule checks only over Wi-Fi.",
+            onChange = {
+                scheduleWifiOnly = it
+                ChapterUpdateSchedulePrefs.setWifiOnly(context, it)
+                ChapterUpdateScheduler.schedule(context)
+            },
+        )
+    }
     PrefNote("Each scheduled check scans up to 12 series, continuing through the library over later runs. Android may delay scheduled checks to save battery. Manual full-library refresh is unchanged.")
 
     val automaticSummary = remember(LibraryRefresh.finishedAt, scheduleFrequency, automaticSummaryReload) {
@@ -123,33 +127,37 @@ internal fun LibraryRefreshSettingsSection() {
 
     SectionHeader("Refresh policy")
 
-    PrefSwitchRow(
-        title = "Skip completed series",
-        checked = skipCompleted,
-        summary = "Leave fully read series out of a full-library refresh.",
-        onChange = { value ->
-            skipCompleted = value
-            LibraryRefreshPrefs.setSkipCompleted(context, value)
-        },
-    )
+    SettingsSearchAnchor(SettingsSearchTarget.SKIP_COMPLETE) {
+        PrefSwitchRow(
+            title = SettingsSearchTarget.SKIP_COMPLETE.label,
+            checked = skipCompleted,
+            summary = "Leave fully read series out of a full-library refresh.",
+            onChange = { value ->
+                skipCompleted = value
+                LibraryRefreshPrefs.setSkipCompleted(context, value)
+            },
+        )
+    }
 
-    ListItem(
-        headlineContent = { Text("Refresh again") },
-        supportingContent = {
-            Text(
-                if (minimumAge == LibraryRefreshAge.ALL) {
-                    "Every full refresh"
-                } else {
-                    "${minimumAge.label} since the last successful check"
-                }
-            )
-        },
-        modifier = Modifier.clickable {
-            val next = minimumAge.next()
-            minimumAge = next
-            LibraryRefreshPrefs.setMinimumAge(context, next)
-        },
-    )
+    SettingsSearchAnchor(SettingsSearchTarget.REFRESH_AGAIN) {
+        ListItem(
+            headlineContent = { Text(SettingsSearchTarget.REFRESH_AGAIN.label) },
+            supportingContent = {
+                Text(
+                    if (minimumAge == LibraryRefreshAge.ALL) {
+                        "Every full refresh"
+                    } else {
+                        "${minimumAge.label} since the last successful check"
+                    }
+                )
+            },
+            modifier = Modifier.clickable {
+                val next = minimumAge.next()
+                minimumAge = next
+                LibraryRefreshPrefs.setMinimumAge(context, next)
+            },
+        )
+    }
 
     PrefNote(
         "These limits apply only to a full-library refresh. Refreshing a series " +
