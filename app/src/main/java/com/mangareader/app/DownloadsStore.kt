@@ -105,6 +105,39 @@ object Downloads {
     }
 
     /** Check saved storage before a reader asks the extension for a page list. */
+    internal fun readerChapterOrNull(
+        context: Context,
+        chapterId: String,
+        deferCbz: Boolean,
+        checkpoint: () -> Unit,
+    ): SavedReaderChapter? {
+        val storage = DownloadStorageKey.current(context)
+        val directory = dirFor(context, chapterId)
+        val files = directory.listFiles() ?: return null
+        val marker = runCatching { readDownloadCompletionMarker(directory) }.getOrNull()
+        if (isCbzCompletionMarker(marker)) {
+            if (!deferCbz) return SavedReaderChapter.Files(archivePages(context, chapterId, directory, marker, checkpoint))
+            val canonicalDirectory = directory.canonicalFile
+            fun verifyChapter() {
+                val current = DownloadStorageKey.current(context)
+                if (current.path == storage.path && storage.allowed && !current.allowed) {
+                    throw SavedChapterOpenException(STORAGE_UNAVAILABLE)
+                }
+                if (current != storage || dirFor(context, chapterId).canonicalFile != canonicalDirectory) {
+                    throw SavedChapterOpenException(CHAPTER_CHANGED)
+                }
+                val identity = File(canonicalDirectory, DownloadPaths.ID_MARKER)
+                if (!identity.isFile || identity.canonicalFile != identity.absoluteFile ||
+                    identity.readText().trim() !in setOf(chapterId, DownloadAliases.resolve(context, chapterId))
+                ) throw SavedChapterOpenException(SAVED_CHAPTER_DAMAGED)
+            }
+            return SavedReaderChapter.Cbz(SavedCbzReader.open(context, chapterId, canonicalDirectory, marker, ::verifyChapter))
+        }
+        val inspection = inspectOfflineChapterEntries(directory, files, ::isUsableReaderPage, checkpoint)
+        return if (inspection.isComplete && !inspection.isCbz) SavedReaderChapter.Files(loosePages(files)) else null
+    }
+
+    /** Check saved storage before a reader asks the extension for a page list. */
     internal fun readerPagesOrNull(context: Context, chapterId: String, checkpoint: () -> Unit): List<File>? {
         val directory = dirFor(context, chapterId)
         val files = directory.listFiles() ?: return null

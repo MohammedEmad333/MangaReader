@@ -3,6 +3,7 @@ package com.mangareader.app
 import android.content.Context
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -51,13 +52,19 @@ internal class SavedDownloadsSource(context: Context, private val entry: Downloa
         if (chapter.id !in chapterIds) throw SavedChapterOpenException(SAVED_CHAPTER_MISSING)
         readSavedChapter(app, id, series.id, chapter.id, storage) { job.ensureActive() }
     }
+
+    suspend fun openReaderChapter(chapter: Chapter): SavedReaderChapter = withContext(Dispatchers.IO) {
+        val job = coroutineContext
+        if (chapter.id !in chapterIds) throw SavedChapterOpenException(SAVED_CHAPTER_MISSING)
+        prepareSavedReaderChapter(app, id, series.id, chapter.id, storage) { job.ensureActive() }
+    }
 }
 
 internal const val SAVED_CHAPTER_MISSING = "This saved chapter is missing. Check Downloads or reconnect its storage."
 internal const val SAVED_CHAPTER_DAMAGED = "This saved chapter is incomplete or damaged. Check or repair it in Downloads."
-private const val CHAPTER_CHANGED = "Downloads changed. Go back to Downloads and try again."
+internal const val CHAPTER_CHANGED = "Downloads changed. Go back to Downloads and try again."
 private const val BINDING_UNAVAILABLE = "The saved folder could not be verified. Check Downloads and try again."
-private const val STORAGE_UNAVAILABLE = "Reconnect the selected download folder or restore its storage permission, then try again."
+internal const val STORAGE_UNAVAILABLE = "Reconnect the selected download folder or restore its storage permission, then try again."
 
 internal data class SavedChapterBinding(val relativePath: String?)
 
@@ -131,21 +138,27 @@ internal fun findSavedChapterDirectory(
 }
 
 /** Inspect a single listing and hand those same ordered files to the reader. */
-private fun checkedSavedPages(context: Context, chapterId: String, directory: File, checkpoint: () -> Unit): List<File> {
+private fun <T> checkedSavedPages(
+    directory: File,
+    checkpoint: () -> Unit,
+    onFiles: (List<File>) -> T,
+    openCbz: (String?) -> T,
+): T {
     if (childIfPlain(directory, DOWNLOAD_COMPLETE_MARKER)?.isFile != true) {
         throw SavedChapterOpenException(SAVED_CHAPTER_DAMAGED)
     }
     val marker = readDownloadCompletionMarker(directory)
     if (isCbzCompletionMarker(marker)) {
-        return openCachedCbzPages(context, chapterId, directory, marker, checkpoint = checkpoint)
+        return openCbz(marker)
     }
     val children = directory.listFiles() ?: throw SavedChapterOpenException(STORAGE_UNAVAILABLE)
     val report = inspectOfflineChapterEntries(directory, children, { page ->
         page.canonicalFile == page.absoluteFile && isUsableReaderPage(page)
     }, checkpoint)
     if (!report.isComplete) throw SavedChapterOpenException(SAVED_CHAPTER_DAMAGED)
-    return children.filter(::isStoredChapterPage).sortedBy { it.name.substringBefore('.').toIntOrNull() ?: Int.MAX_VALUE }
-        .also { if (it.size != report.expectedPages) throw SavedChapterOpenException(SAVED_CHAPTER_DAMAGED) }
+    val pages = children.filter(::isStoredChapterPage).sortedBy { it.name.substringBefore('.').toIntOrNull() ?: Int.MAX_VALUE }
+    if (pages.size != report.expectedPages) throw SavedChapterOpenException(SAVED_CHAPTER_DAMAGED)
+    return onFiles(pages)
 }
 
 /** The reader session leases this top-level cache key while the pages remain visible. */
@@ -178,23 +191,53 @@ internal fun readSavedChapter(
     chapterId: String,
     storage: DownloadStorageKey,
     checkpoint: () -> Unit = {},
-): List<File> {
+): List<File> = resolveSavedReaderChapter(context, sourceId, seriesId, chapterId, storage, checkpoint, { it }) { dir, marker, _ ->
+    openCachedCbzPages(context, chapterId, dir, marker, checkpoint = checkpoint)
+}
+
+private fun prepareSavedReaderChapter(
+    context: Context,
+    sourceId: String,
+    seriesId: String,
+    chapterId: String,
+    storage: DownloadStorageKey,
+    checkpoint: () -> Unit,
+): SavedReaderChapter = resolveSavedReaderChapter<SavedReaderChapter>(
+    context, sourceId, seriesId, chapterId, storage, checkpoint, onFiles = { SavedReaderChapter.Files(it) },
+) { dir, marker, verifyBinding ->
+    SavedReaderChapter.Cbz(SavedCbzReader.open(context, chapterId, dir, marker, verifyBinding))
+}
+
+private fun <T> resolveSavedReaderChapter(
+    context: Context,
+    sourceId: String,
+    seriesId: String,
+    chapterId: String,
+    storage: DownloadStorageKey,
+    checkpoint: () -> Unit,
+    onFiles: (List<File>) -> T,
+    openCbz: (File, String?, () -> Unit) -> T,
+): T {
     val app = context.applicationContext
     val revision = DownloadIndex.revision()
-    fun ensureCurrent() {
-        checkpoint()
+    fun ensureStorageCurrent() {
         val currentStorage = DownloadStorageKey.current(app)
         if (currentStorage.path == storage.path && storage.allowed && !currentStorage.allowed) {
             throw SavedChapterOpenException(STORAGE_UNAVAILABLE)
         }
-        if (DownloadIndex.revision() != revision || currentStorage != storage) {
+        if (currentStorage != storage) {
             throw SavedChapterOpenException(CHAPTER_CHANGED)
         }
         if (DownloadIndex.reviewedRecoveryInProgress() || reviewedRecoveryHasPendingJournal(app)) {
             throw SavedChapterOpenException("Finish reviewed download recovery before opening this saved chapter.")
         }
     }
+    fun ensureCurrent() {
+        ensureStorageCurrent()
+        if (DownloadIndex.revision() != revision) throw SavedChapterOpenException(CHAPTER_CHANGED)
+    }
     try {
+        checkpoint()
         ensureCurrent()
         val (readable, records) = readDownloadIndexReadOnly(app)
         if (!readable) throw SavedChapterOpenException(BINDING_UNAVAILABLE)
@@ -205,10 +248,35 @@ internal fun readSavedChapter(
         val binding = savedChapterBinding(app, chapterId)
         val directory = findSavedChapterDirectory(app.filesDir, StorageLocation.chosen(app), storage.allowed,
             chapterId, binding, checkpoint)
-        val pages = checkedSavedPages(app, chapterId, directory, checkpoint)
+        val initiallyMarked = File(directory, DownloadPaths.ID_MARKER).exists()
+        val verifiedRevision = AtomicLong(revision)
+        fun verifyBinding() {
+            ensureStorageCurrent()
+            val currentRevision = DownloadIndex.revision()
+            if (currentRevision != verifiedRevision.get()) {
+                // A different chapter can finish downloading while this reader is open.
+                val (indexReadable, currentRecords) = readDownloadIndexReadOnly(app)
+                val currentOwners = currentRecords.asSequence().filter { it.chapterId == chapterId }
+                    .map { it.sourceId to it.seriesId }.toSet()
+                if (!indexReadable || currentOwners != owners || savedChapterBinding(app, chapterId) != binding ||
+                    findSavedChapterDirectory(app.filesDir, StorageLocation.chosen(app), storage.allowed,
+                        chapterId, binding, {}) != directory
+                ) throw SavedChapterOpenException(CHAPTER_CHANGED)
+                if (DownloadIndex.revision() != currentRevision) throw SavedChapterOpenException(CHAPTER_CHANGED)
+                verifiedRevision.set(currentRevision)
+            }
+            val (marked, markerId) = readChapterMarker(directory)
+            if ((initiallyMarked || marked) && markerId != chapterId) {
+                throw SavedChapterOpenException(BINDING_UNAVAILABLE)
+            }
+        }
+        val chapter = checkedSavedPages(directory, checkpoint, onFiles) { marker ->
+            openCbz(directory, marker, ::verifyBinding)
+        }
+        checkpoint()
         if (savedChapterBinding(app, chapterId) != binding) throw SavedChapterOpenException(CHAPTER_CHANGED)
         ensureCurrent()
-        return pages
+        return chapter
     } catch (error: SavedChapterOpenException) {
         throw error
     } catch (_: SecurityException) {

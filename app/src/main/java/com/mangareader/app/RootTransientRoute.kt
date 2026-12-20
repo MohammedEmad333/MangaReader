@@ -78,6 +78,11 @@ internal fun RootTransientRoute(
         ReaderRoute(
             pages = readerSession.pages,
             stillLoading = readerSession.loading,
+            hasDemandLoadedPages = readerSession.hasDemandLoadedPages,
+            demandFailedPages = readerSession.demandFailedPages,
+            onDemandViewport = readerSession::requestVisiblePages,
+            onDemandPage = readerSession::requestCurrentPage,
+            verifyDemandCompletion = readerSession::verifyCbzCompletion,
             sourceId = browseState.sourceId.orEmpty(),
             series = seriesState.active,
             chapter = chapter,

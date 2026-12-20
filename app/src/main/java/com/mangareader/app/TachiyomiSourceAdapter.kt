@@ -270,6 +270,16 @@ class TachiyomiSourceAdapter(
         pageLoader.loadPagesProgressively(chapter, persist, startAt, onUpdate)
     }
 
+    internal suspend fun streamReaderPages(
+        chapter: Chapter,
+        startAt: Int,
+        onUpdate: suspend (List<File?>) -> Unit,
+    ): SavedCbzReader? = onSourceThread {
+        var archive: SavedCbzReader? = null
+        pageLoader.loadPagesProgressively(chapter, false, startAt, onUpdate, saveAsCbz = false) { archive = it }
+        archive
+    }
+
     internal suspend fun downloadPages(
         chapter: Chapter,
         saveAsCbz: Boolean,

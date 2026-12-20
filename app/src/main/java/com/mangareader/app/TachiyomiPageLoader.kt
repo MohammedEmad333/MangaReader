@@ -52,12 +52,21 @@ internal class TachiyomiPageLoader(
         startAt: Int,
         onUpdate: suspend (List<File?>) -> Unit,
         saveAsCbz: Boolean,
+        onSavedCbz: ((SavedCbzReader) -> Unit)? = null,
     ) = coroutineScope {
         val job = coroutineContext
         if (!persist) {
-            Downloads.readerPagesOrNull(context, chapter.id) { job.ensureActive() }?.let {
-                onUpdate(it)
-                return@coroutineScope
+            val saved = Downloads.readerChapterOrNull(context, chapter.id, deferCbz = onSavedCbz != null) { job.ensureActive() }
+            when (saved) {
+                is SavedReaderChapter.Files -> {
+                    onUpdate(saved.pages)
+                    return@coroutineScope
+                }
+                is SavedReaderChapter.Cbz -> {
+                    checkNotNull(onSavedCbz)(saved.reader)
+                    return@coroutineScope
+                }
+                null -> Unit
             }
         } else if (Downloads.isComplete(context, chapter.id)) {
             // The queue does not need extracted files if the chapter already finished.

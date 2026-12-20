@@ -23,6 +23,21 @@ internal class ReaderSessionState {
     var activeIdentity by mutableStateOf<ReaderSessionIdentity?>(null)
         private set
 
+    var hasDemandLoadedPages by mutableStateOf(false)
+        private set
+    var demandFailedPages by mutableStateOf<Set<Int>>(emptySet())
+        private set
+    private var cbzDemand: ReaderCbzDemand? = null
+    private var cbzReader: SavedCbzReader? = null
+
+    suspend fun verifyCbzCompletion(): Boolean {
+        val archive = cbzReader ?: return false
+        return archive.verifyCompletion() && cbzReader === archive
+    }
+
+    fun requestVisiblePages(visible: List<Int>) { cbzDemand?.visible(visible) }
+    fun requestCurrentPage(page: Int) { cbzDemand?.current(page) }
+
     private var loadJob: Job? = null
     private var preloadJob: Job? = null
     private var preloadSource: Source? = null
@@ -58,6 +73,13 @@ internal class ReaderSessionState {
         if (!requestedIdentity.isValid()) return
         if (retryAt != null) {
             if (!canRetryReaderSession(activeIdentity, requestedIdentity, chapterIndex, index, loading)) return
+            cbzDemand?.let { demand ->
+                if (retryAt in pages.indices) {
+                    onClearError()
+                    demand.retry(retryAt)
+                }
+                return
+            }
             val retryFile = pages.getOrNull(retryAt)
             val missingOrInvalid = canRetryReaderPage(pages, loading, chapterIndex, index, retryAt)
             val cacheRedownload = !loading && chapterIndex == index &&
@@ -71,6 +93,10 @@ internal class ReaderSessionState {
         } else emptyList()
         onClearError()
         loadJob?.cancel()
+        cbzDemand = null
+        cbzReader = null
+        hasDemandLoadedPages = false
+        demandFailedPages = emptySet()
         // Take the new chapter's lease before dropping the old ones, so
         // reopening the same chapter, or opening the one just preloaded,
         // never leaves its folder unprotected in between.
@@ -118,7 +144,7 @@ internal class ReaderSessionState {
             loading = true
             onRootLoadingChanged(true)
             try {
-                streamChapterPages(
+                val cbz = streamChapterPages(
                     source = source,
                     chapter = chapter,
                     resumeAt = resumeAt
@@ -133,6 +159,26 @@ internal class ReaderSessionState {
                     }
                 }
 
+                if (cbz != null && token == loadSequence) {
+                    val demand = ReaderCbzDemand(resumeAt)
+                    cbzDemand = demand
+                    cbzReader = cbz
+                    hasDemandLoadedPages = true
+                    demand.load(cbz.pageCount, cbz::page) { updated, failed ->
+                        if (token == loadSequence) {
+                            pages = updated
+                            demandFailedPages = failed
+                            if (!opened) {
+                                opened = true
+                                chapterIndex = index
+                                loading = false
+                                onRootLoadingChanged(false)
+                                rootLoadingCallback = null
+                            }
+                        }
+                    }
+                }
+
                 if (token == loadSequence && pages.isEmpty()) {
                     // A completed empty stream must not leave a chapter selected.
                     if (retryAt == null) chapterIndex = null
@@ -142,6 +188,9 @@ internal class ReaderSessionState {
                 throw error
             } catch (error: Throwable) {
                 if (token == loadSequence) {
+                    cbzDemand = null
+                    cbzReader = null
+                    hasDemandLoadedPages = false
                     onError(
                         if (error is SavedChapterOpenException) error.message.orEmpty()
                         else sourceFailureMessage(error, "Could not open this chapter")
@@ -201,6 +250,10 @@ internal class ReaderSessionState {
     fun close() {
         loadJob?.cancel()
         loadJob = null
+        cbzDemand = null
+        cbzReader = null
+        hasDemandLoadedPages = false
+        demandFailedPages = emptySet()
         preloadJob?.cancel()
         preloadJob = null
         preloadSource = null
