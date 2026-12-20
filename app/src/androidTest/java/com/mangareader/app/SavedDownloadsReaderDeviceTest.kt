@@ -7,11 +7,16 @@ import android.graphics.Color
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -141,6 +146,69 @@ class SavedDownloadsReaderDeviceTest {
         assertFalse(downloadRowCanOpen("aniyomi:offline-test", previousSnapshot = true))
     }
 
+    @Test fun multiDeleteVerifiesEverySelectedChapterAndKeepsReadState() = withFixture { fixture ->
+        fixture.writeCbzChapter()
+        val archive = File(fixture.goodPage.parentFile, DOWNLOAD_CBZ)
+        val fullTitle = "A long saved manga title that should wrap on a narrow phone instead of disappearing behind an ellipsis"
+        val entry = fixture.entry.copy(title = fullTitle, chapters = fixture.entry.chapters.map { chapter ->
+            if (chapter.chapterId == fixture.goodId) chapter.copy(pageCount = 1, sizeBytes = archive.length())
+            else chapter
+        })
+        val key = chapterKeyOf(entry.sourceId, Chapter(fixture.goodId, "Chapter 1"))
+        savePage(fixture.context, key, 4)
+        ReadState.setRead(fixture.context, key, true)
+        val state = YomuStateBundle(StartupUiSnapshot(
+            configs = emptyList(), history = emptyList(), searchPinnedOnly = false,
+            searchHasResultsOnly = false, searchMediaFilter = "", recentSearches = emptyList(),
+            libraryCategory = null, releaseNotes = emptyList(),
+        ))
+        compose.setContent {
+            MaterialTheme(colorScheme = yomuColorScheme(), typography = YomuTypography, shapes = YomuShapes) {
+                val scope = rememberCoroutineScope()
+                val actions = remember(scope) { AppActionController(fixture.context, scope, state) }
+                val ui = rememberRootUiBindings(fixture.context, null, emptyList())
+                LaunchedEffect(actions) { actions.openFromDownloads(entry) }
+                RootSeriesRoute(RootRouteContext(fixture.context, scope, state, actions, ui))
+            }
+        }
+        compose.onNodeWithText(fullTitle).assertIsDisplayed()
+        compose.onNodeWithText("1 page · ${formatBytes(archive.length())}").assertIsDisplayed()
+        compose.onNodeWithText("Read").assertIsDisplayed()
+        compose.onNodeWithText("Chapter 1").performTouchInput { longClick() }
+        compose.onNodeWithText("Chapter 2").performClick()
+        compose.onNodeWithText("2 selected").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Delete selected downloads").performClick()
+        compose.onNodeWithText("Delete 2 downloads?").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Could not verify every selected download. No chapters were deleted.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(archive.isFile)
+        assertTrue(fixture.damagedFolder.isDirectory)
+
+        compose.onNodeWithText("Chapter 2").performClick()
+        compose.onNodeWithText("Chapter 3").performClick()
+        compose.onNodeWithText("2 selected").assertIsDisplayed()
+        capture("saved-delete-selection")
+        compose.onNodeWithContentDescription("Delete selected downloads").performClick()
+        capture("saved-delete-confirmation")
+        compose.onNodeWithText("Cancel").performClick()
+        assertTrue(archive.isFile)
+        assertTrue(fixture.damagedFolder.isDirectory)
+        compose.onNodeWithContentDescription("Delete selected downloads").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { state.series.chapters.map { it.name } == listOf("Chapter 2") } }
+        assertFalse(archive.exists())
+        assertFalse(fixture.damagedFolder.exists())
+        assertTrue(ReadState.isRead(fixture.context, key))
+        assertEquals(4, savedPage(fixture.context, key))
+        val (valid, records) = readDownloadIndexReadOnly(fixture.context)
+        assertTrue(valid)
+        assertEquals(1, records.size)
+        assertEquals("Chapter 2", state.series.chapters.single().name)
+    }
+
     private fun readerPagePainted(): Boolean {
         val pixels = instrumentation.uiAutomation.takeScreenshot() ?: return false
         return try {
@@ -186,6 +254,7 @@ class SavedDownloadsReaderDeviceTest {
         private val goodPath = "Source/Series/Good"
         private val damagedPath = "Source/Series/Damaged"
         val goodPage: File
+        val damagedFolder: File
 
         init {
             writeIndex(extraOwner = false)
@@ -199,7 +268,8 @@ class SavedDownloadsReaderDeviceTest {
             } finally {
                 bitmap.recycle()
             }
-            chapterDirectory(damagedPath, damagedId).resolve("0000.png").writeText("<html>invalid</html>")
+            damagedFolder = chapterDirectory(damagedPath, damagedId)
+            damagedFolder.resolve("0000.png").writeText("<html>invalid</html>")
         }
 
         fun writeCbzChapter() {
