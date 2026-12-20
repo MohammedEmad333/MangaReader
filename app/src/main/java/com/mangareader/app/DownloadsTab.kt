@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -159,6 +160,17 @@ internal fun DownloadsTab(
     var localTick by remember { mutableIntStateOf(0) }
     val initialView = remember { DownloadsViewPrefs.load(context) }
     var searchQuery by rememberSaveable { mutableStateOf(initialView.query) }
+    var searchOpen by rememberSaveable { mutableStateOf(initialView.query.isNotBlank()) }
+    var searchFocused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val closeSearch = {
+        focusManager.clearFocus()
+        searchOpen = false
+        searchQuery = ""
+    }
+    BackHandler(enabled = searchOpen) {
+        if (searchFocused) focusManager.clearFocus() else closeSearch()
+    }
     var sortModeName by rememberSaveable { mutableStateOf(initialView.sortMode.name) }
     var sortDescending by rememberSaveable { mutableStateOf(initialView.descending) }
     var mediaFilterName by rememberSaveable { mutableStateOf(initialView.mediaFilter.name) }
@@ -247,15 +259,10 @@ internal fun DownloadsTab(
 
     Column(modifier = Modifier.fillMaxSize()) {
         DownloadsHeader(
-            seriesCount = totalSummary.seriesCount,
-            downloadCount = totalSummary.downloadCount,
-            totalSize = totalSummary.sizeBytes,
             queued = queued,
             failedCount = failedCount,
             onOpenQueue = onOpenQueue,
             checkingOffline = checkingOffline,
-            previousSnapshot = previousSnapshot,
-            auditEnabled = true,
             repairEnabled = currentComplete && load.error == null,
             auditingStorage = auditingStorage,
             onAuditStorage = {
@@ -275,9 +282,6 @@ internal fun DownloadsTab(
                     }
                 }
             },
-            checkingIndex = !load.complete || delivered.first != revision,
-            indexProgress = load.progress,
-            scanSlow = scanSlow,
             onCheckOffline = {
                 if (!checkingOffline && !auditingStorage && currentComplete && load.error == null) scope.launch {
                     checkingOffline = true
@@ -294,43 +298,49 @@ internal fun DownloadsTab(
             },
         )
 
-        if (load.storageUnavailable) {
-            Text(
-                "Selected folder could not be opened for writing. Accessible saved chapters " +
-                    "are listed; check storage and All files access. No files are deleted by this scan.",
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        val loadWarning = load.error ?: if (load.complete && (load.storageUnavailable || load.unverifiedRecords > 0)) {
-            "Recheck storage access and saved chapters."
-        } else null
-        if (loadWarning != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    loadWarning,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                TextButton(
-                    enabled = !auditingStorage && !checkingOffline,
-                    onClick = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) { DownloadIndex.forgetRecovery(context) }
-                            localTick++
-                        }
-                    },
-                ) { Text("Retry") }
-            }
-        }
+        val showTools = loaded != null && (series.isNotEmpty() || offlineAnimeCount > 0)
+        DownloadsTools(
+            summary = downloadsSummaryLabel(totalSummary, previousSnapshot),
+            showControls = showTools,
+            searchOpen = searchOpen,
+            onSearchToggle = { if (searchOpen) closeSearch() else searchOpen = true },
+            onSearchFocusChanged = { searchFocused = it },
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            sortMode = sortMode,
+            onSortModeChange = { sortModeName = it.name },
+            descending = sortDescending,
+            onDescendingChange = { sortDescending = it },
+            mediaFilter = mediaFilter,
+            onMediaFilterChange = { mediaFilterName = it.name },
+            onClear = {
+                closeSearch()
+                sortModeName = DownloadsSortMode.SIZE.name
+                sortDescending = true
+                mediaFilterName = DownloadsMediaFilter.ALL.name
+            },
+        )
+        DownloadsProgress(
+            checkingIndex = !load.complete || delivered.first != revision,
+            indexProgress = load.progress,
+            scanSlow = scanSlow,
+            checkingOffline = checkingOffline,
+            auditingStorage = auditingStorage,
+        )
+        DownloadsStatusBanner(
+            message = downloadsStatusMessage(load),
+            retryEnabled = !auditingStorage && !checkingOffline && (load.complete || load.error != null),
+            onRetry = {
+                scope.launch {
+                    withContext(Dispatchers.IO) { DownloadIndex.forgetRecovery(context) }
+                    localTick++
+                }
+            },
+        )
         if (loaded != null && (!currentComplete || previousSnapshot) && series.isNotEmpty()) {
             Text(
                 if (previousSnapshot) {
-                    if (load.error != null) "Previous list only. Retry to verify storage."
+                    if (load.error != null) "Previous list only."
                     else "Last verified list. Checking storage in the background…"
                 } else {
                     "Showing verified saved chapters while checking older folders…"
@@ -339,37 +349,16 @@ internal fun DownloadsTab(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-
-        if (load.unverifiedRecords > 0) {
-            Text(
-                "${load.unverifiedRecords} saved chapter records are not currently verified " +
-                    "(unavailable, incomplete, or removed). Their index metadata is retained.",
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-
-        if (loaded != null && (series.isNotEmpty() || offlineAnimeCount > 0)) {
-            DownloadsTools(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                sortMode = sortMode,
-                onSortModeChange = { sortModeName = it.name },
-                descending = sortDescending,
-                onDescendingChange = { sortDescending = it },
-                mediaFilter = mediaFilter,
-                onMediaFilterChange = { mediaFilterName = it.name },
-                onClear = {
-                    searchQuery = ""
-                    sortModeName = DownloadsSortMode.SIZE.name
-                    sortDescending = true
-                    mediaFilterName = DownloadsMediaFilter.ALL.name
-                },
-                shownCount = visibleSeries.size,
-                totalCount = series.size,
-                shownDownloadCount = visibleSummary.downloadCount,
-                shownSize = visibleSummary.sizeBytes,
-            )
+        if (showTools) {
+            if (searchQuery.isNotBlank() || mediaFilter != DownloadsMediaFilter.ALL) {
+                Text(
+                    "Showing ${visibleSeries.size} of ${series.size} · ${visibleSummary.downloadCount} downloads · ${formatBytes(visibleSummary.sizeBytes)}",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (mediaFilter == DownloadsMediaFilter.ANIME) AnimeOfflineDownloadsPanel(query = searchQuery)
         }
 
         if (loaded == null || (loaded.isEmpty() && !currentComplete)) {
