@@ -44,7 +44,14 @@ internal class TachiyomiPageLoader(
         persist: Boolean,
         startAt: Int,
         onUpdate: suspend (List<File?>) -> Unit,
-        saveAsCbz: Boolean = false,
+    ) = loadPagesProgressively(chapter, persist, startAt, onUpdate, saveAsCbz = false)
+
+    suspend fun loadPagesProgressively(
+        chapter: Chapter,
+        persist: Boolean,
+        startAt: Int,
+        onUpdate: suspend (List<File?>) -> Unit,
+        saveAsCbz: Boolean,
     ) = coroutineScope {
         val job = coroutineContext
         if (!persist) {
