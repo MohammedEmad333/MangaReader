@@ -4,6 +4,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -31,11 +33,16 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 internal val LocalSettingsSearchTarget = staticCompositionLocalOf<SettingsSearchTarget?> { null }
 
@@ -49,7 +56,9 @@ internal fun SettingsSearchAnchor(target: SettingsSearchTarget, content: @Compos
     }
     val requester = remember { BringIntoViewRequester() }
     var placed by remember { mutableStateOf(false) }
-    LaunchedEffect(requester, placed) {
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // The destination may first be laid out with the keyboard still closing.
+    LaunchedEffect(requester, placed, keyboardVisible) {
         if (placed) requester.bringIntoView()
     }
     Column(
@@ -72,7 +81,7 @@ internal fun SettingsSearchAnchor(target: SettingsSearchTarget, content: @Compos
 
 @Composable
 internal fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit) {
-    val focus = LocalFocusManager.current
+    val dismissKeyboard = settingsKeyboardDismissal()
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
@@ -84,14 +93,14 @@ internal fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit)
             { IconButton(onClick = { onQueryChange("") }) { Icon(Icons.Default.Close, "Clear settings search") } }
         } else null,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        keyboardActions = KeyboardActions(onSearch = { dismissKeyboard() }),
     )
 }
 
 @Composable
 internal fun SettingsSearchResults(query: String, onSelect: (SettingsSearchTarget) -> Unit) {
     val results = remember(query) { searchSettings(query) }
-    val focus = LocalFocusManager.current
+    val dismissKeyboard = settingsKeyboardDismissal()
     SettingsColumn {
         if (results.isEmpty()) {
             Text(
@@ -113,11 +122,25 @@ internal fun SettingsSearchResults(query: String, onSelect: (SettingsSearchTarge
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.testTag("settings-search-result-${item.name}")
                         .clickable(role = Role.Button) {
-                            focus.clearFocus()
+                            dismissKeyboard()
                             onSelect(item)
                         },
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun settingsKeyboardDismissal(): () -> Unit {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
+    return {
+        // Clear focus and hide both the Compose input connection and the Android IME.
+        // Removing the search field alone left the keyboard overlay open on API 30.
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+        ViewCompat.getWindowInsetsController(view)?.hide(WindowInsetsCompat.Type.ime())
     }
 }
