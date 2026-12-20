@@ -118,6 +118,49 @@ class SavedDownloadsReaderDeviceTest {
         }
     }
 
+    @Test fun savedCbzResumesAndOnlyMaterializesPagesNearTheViewport() = withFixture { fixture ->
+        fixture.writeCbzChapter(pageCount = 40)
+        val resumeAt = 20
+        val key = chapterKeyOf(fixture.entry.sourceId, Chapter(fixture.goodId, "Chapter 1"))
+        savePage(fixture.context, key, resumeAt)
+        val state = YomuStateBundle(StartupUiSnapshot(
+            configs = emptyList(), history = emptyList(), searchPinnedOnly = false,
+            searchHasResultsOnly = false, searchMediaFilter = "", recentSearches = emptyList(),
+            libraryCategory = null, releaseNotes = emptyList(),
+        ))
+        compose.setContent {
+            MaterialTheme(colorScheme = yomuColorScheme(), typography = YomuTypography, shapes = YomuShapes) {
+                val scope = rememberCoroutineScope()
+                val actions = remember(scope) { AppActionController(fixture.context, scope, state) }
+                val ui = rememberRootUiBindings(fixture.context, null, emptyList())
+                val root = RootRouteContext(fixture.context, scope, state, actions, ui)
+                LaunchedEffect(actions) { actions.openFromDownloads(fixture.entry) }
+                if (RootTransientRoute(root) == TransientRouteResult.NONE && state.series.active != null) {
+                    RootSeriesRoute(root)
+                }
+            }
+        }
+        compose.onNodeWithText("Chapter 1").performClick()
+        compose.waitUntil(15_000) { compose.runOnIdle { state.reader.pages.getOrNull(resumeAt) != null } }
+        compose.waitUntil(15_000) { readerPagePainted() }
+        compose.runOnIdle {
+            assertTrue(state.reader.hasDemandLoadedPages)
+            assertEquals(40, state.reader.pages.size)
+            assertNull(state.reader.pages.first())
+            assertNull(state.reader.pages.last())
+            state.reader.requestCurrentPage(34)
+        }
+        compose.waitUntil(10_000) { compose.runOnIdle { state.reader.pages.getOrNull(34) != null } }
+        compose.runOnIdle {
+            assertNull(state.reader.pages[10])
+            assertNull(state.reader.pages[28])
+            assertNull(state.reader.pages[39])
+            assertTrue(state.reader.pages.count { it != null } < 15)
+            assertNull(state.app.error)
+        }
+        capture("cbz-resume-demand")
+    }
+
     @Test fun rejectsChangedStorageAmbiguousOwnerAndDistinctCopies() = withFixture { fixture ->
         fun verifyFailure() {
             val source = SavedDownloadsSource(fixture.context, fixture.entry)
@@ -295,14 +338,16 @@ class SavedDownloadsReaderDeviceTest {
             damagedFolder.resolve("0000.png").writeText("<html>invalid</html>")
         }
 
-        fun writeCbzChapter() {
+        fun writeCbzChapter(pageCount: Int = 1) {
             val folder = requireNotNull(goodPage.parentFile)
             val data = goodPage.readBytes()
             assertTrue(goodPage.delete())
             assertTrue(File(folder, DOWNLOAD_COMPLETE_MARKER).delete())
-            val stage = requireNotNull(prepareCbzStaging(folder, goodId, 1, preferCbz = true))
-            val staged = File(stage, "0000").apply { writeBytes(data) }
-            publishDownloadedCbz(folder, listOf(staged))
+            val stage = requireNotNull(prepareCbzStaging(folder, goodId, pageCount, preferCbz = true))
+            val staged = List(pageCount) { page ->
+                File(stage, page.toString().padStart(4, '0')).apply { writeBytes(data) }
+            }
+            publishDownloadedCbz(folder, staged)
         }
 
         fun writeIndex(extraOwner: Boolean) {
