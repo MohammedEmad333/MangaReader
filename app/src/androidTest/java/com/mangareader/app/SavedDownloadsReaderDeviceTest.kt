@@ -36,7 +36,12 @@ class SavedDownloadsReaderDeviceTest {
     @get:Rule val compose = createComposeRule()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    @Test fun cachedRowOpensRealReaderWhileBothScanLocksAreHeld() = withFixture { fixture ->
+    @Test fun cachedRowOpensRealReaderWhileBothScanLocksAreHeld() = opensWhileScanBlocked(asCbz = false)
+
+    @Test fun cachedCbzOpensRealReaderWhileBothScanLocksAreHeld() = opensWhileScanBlocked(asCbz = true)
+
+    private fun opensWhileScanBlocked(asCbz: Boolean) = withFixture { fixture ->
+        if (asCbz) fixture.writeCbzChapter()
         if (InstrumentationRegistry.getArguments().getString("requireDownloadsAirplaneMode") == "true") {
             val app = instrumentation.targetContext
             assertEquals(1, Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON))
@@ -79,7 +84,7 @@ class SavedDownloadsReaderDeviceTest {
             }
             compose.onNodeWithText(fixture.entry.title).performClick()
             compose.onNodeWithText("Chapter 1").assertIsDisplayed()
-            capture("saved-chapters")
+            capture(if (asCbz) "cbz-chapters" else "saved-chapters")
             compose.onNodeWithText("Chapter 2").performClick()
             compose.waitUntil(5_000) { compose.runOnIdle { state.app.error == SAVED_CHAPTER_MISSING } }
             compose.onNodeWithText(SAVED_CHAPTER_MISSING).assertIsDisplayed()
@@ -88,16 +93,18 @@ class SavedDownloadsReaderDeviceTest {
             compose.waitUntil(5_000) { compose.runOnIdle { state.app.error == SAVED_CHAPTER_DAMAGED } }
             compose.onNodeWithText(SAVED_CHAPTER_DAMAGED).assertIsDisplayed()
             compose.runOnIdle { assertNull(state.reader.chapterIndex) }
-            capture("saved-chapter-error")
+            capture(if (asCbz) "cbz-chapter-error" else "saved-chapter-error")
             compose.onNodeWithText("Chapter 1").performClick()
             compose.waitUntil(10_000) { compose.runOnIdle { state.reader.pages.size == 1 && !state.reader.loading } }
             // The first page must actually be painted, not merely published to the session.
             compose.waitUntil(10_000) { readerPagePainted() }
-            capture("saved-chapter-reader")
+            capture(if (asCbz) "cbz-chapter-reader" else "saved-chapter-reader")
             assertTrue("reader waited for the scan to exit", scan.isAlive)
             assertEquals(1L, release.count)
             compose.runOnIdle {
-                assertEquals(fixture.goodPage.canonicalFile, state.reader.pages.single())
+                val page = state.reader.pages.single()
+                if (asCbz) assertEquals("cbz", page?.parentFile?.name)
+                else assertEquals(fixture.goodPage.canonicalFile, page)
                 assertNull(state.app.error)
             }
         } finally {
@@ -193,6 +200,16 @@ class SavedDownloadsReaderDeviceTest {
                 bitmap.recycle()
             }
             chapterDirectory(damagedPath, damagedId).resolve("0000.png").writeText("<html>invalid</html>")
+        }
+
+        fun writeCbzChapter() {
+            val folder = requireNotNull(goodPage.parentFile)
+            val data = goodPage.readBytes()
+            assertTrue(goodPage.delete())
+            assertTrue(File(folder, DOWNLOAD_COMPLETE_MARKER).delete())
+            val stage = requireNotNull(prepareCbzStaging(folder, goodId, 1, preferCbz = true))
+            val staged = File(stage, "0000").apply { writeBytes(data) }
+            publishDownloadedCbz(folder, listOf(staged))
         }
 
         fun writeIndex(extraOwner: Boolean) {
