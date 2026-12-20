@@ -38,7 +38,7 @@ class SettingsSearchDeviceTest {
         val original = DownloadFormatPrefs.saveAsCbz(instrumentation.targetContext)
         openSettings()
         compose.onNodeWithText("Customize Yomu").assertIsDisplayed()
-        query("CBZ")
+        query("CBZ", submit = false)
         val result = result(SettingsSearchTarget.CBZ)
         result.assertIsDisplayed()
         capture("results")
@@ -89,10 +89,10 @@ class SettingsSearchDeviceTest {
         }
     }
 
-    private fun query(text: String) {
+    private fun query(text: String, submit: Boolean = true) {
         val field = compose.onNodeWithText("Search settings")
         field.performTextInput(text)
-        field.performImeAction()
+        if (submit) field.performImeAction()
     }
 
     private fun result(target: SettingsSearchTarget) = compose.onNodeWithTag("settings-search-result-${target.name}")
