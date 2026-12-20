@@ -44,11 +44,14 @@ internal class LibraryActionController(
     fun bulkDownload(ids: Set<String>) =
         bulkActions.download(ids)
 
-    fun migrate(
+    fun migrateAnime(
         from: MigrateFrom,
         toSource: Source,
         toSeries: Series
-    ) = bulkActions.migrate(from, toSource, toSeries)
+    ) = bulkActions.migrateAnime(from, toSource, toSeries)
+
+    fun finishMangaMigration(mode: MangaMigrationMode, sourceName: String) =
+        bulkActions.finishMigration(if (mode == MangaMigrationMode.Copy) "Copied to $sourceName" else "Moved to $sourceName")
 
     fun openUpdateChapter(entry: LibraryEntry, chapterId: String) =
         savedSeriesActions.openLibrary(entry, chapterId)

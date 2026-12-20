@@ -116,6 +116,9 @@ object ChapterCache {
                         put("date", ch.dateUploaded)
                         put("scanlator", ch.scanlator ?: "")
                         put("number", ch.number.toDouble())
+                        if (ch.reportedNumber.isFinite() && ch.reportedNumber >= 0f) {
+                            put("reportedNumber", ch.reportedNumber.toDouble())
+                        }
                     }
                 )
             }
@@ -156,7 +159,8 @@ object ChapterCache {
                     seriesTitle = "",
                     chapterName = o.optString("name"),
                     fromSource = o.optDouble("number", Chapter.NO_NUMBER.toDouble()).toFloat()
-                )
+                ),
+                reportedNumber = o.optDouble("reportedNumber", Chapter.NO_NUMBER.toDouble()).toFloat(),
             )
         }
     }.getOrDefault(emptyList())

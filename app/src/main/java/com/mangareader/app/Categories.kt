@@ -1,6 +1,7 @@
 package com.mangareader.app
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -58,6 +59,7 @@ object Categories {
     }
 
     /** Adds a category and returns it, so callers can pre-select what they just made. */
+    @Synchronized
     fun addAndGet(context: Context, name: String): Category {
         val cats = list(context).toMutableList()
         val created = Category(UUID.randomUUID().toString(), name)
@@ -70,6 +72,7 @@ object Categories {
      * The category everything lands in when the user doesn't pick one.
      * Created on first use so a fresh install always has somewhere to save to.
      */
+    @Synchronized
     fun ensureDefault(context: Context): Category {
         val existing = list(context)
         existing.firstOrNull { it.id == DEFAULT_ID }?.let { return it }
@@ -78,10 +81,12 @@ object Categories {
         return created
     }
 
+    @Synchronized
     fun rename(context: Context, id: String, name: String) {
         saveCats(context, list(context).map { if (it.id == id) it.copy(name = name) else it })
     }
 
+    @Synchronized
     fun remove(context: Context, id: String) {
         if (id == DEFAULT_ID) return
         saveCats(context, list(context).filterNot { it.id == id })
@@ -230,6 +235,7 @@ object Categories {
      *
      * [remove] is applied after [add], so a category in both wins as a removal.
      */
+    @Synchronized
     fun applyCategories(
         context: Context,
         seriesIds: Set<String>,
@@ -263,6 +269,7 @@ object Categories {
      * Removes all category assignments for a batch of series with one
      * serialization and one SharedPreferences write.
      */
+    @Synchronized
     fun removeAssignmentsFor(context: Context, seriesIds: Set<String>) {
         if (seriesIds.isEmpty()) return
         val map = assignments(context)
@@ -282,6 +289,7 @@ object Categories {
      * Entries not present in [categoriesBySeries] are untouched, matching repeated
      * [setCategoriesFor] calls. An empty set removes that series' assignment.
      */
+    @Synchronized
     fun setCategoriesForMany(
         context: Context,
         categoriesBySeries: Map<String, Set<String>>,
@@ -298,6 +306,23 @@ object Categories {
             }
         }
         saveAssignments(context, map)
+    }
+
+    internal fun stageMigration(
+        context: Context,
+        editor: SharedPreferences.Editor,
+        rollback: SharedPreferences.Editor,
+        originId: String,
+        destinationId: String,
+        destinationCategories: Set<String>,
+        removeOrigin: Boolean,
+    ) {
+        val prefs = prefs(context)
+        val map = JSONObject(prefs.getString(KEY_ASSIGN, null) ?: "{}")
+        if (destinationCategories.isEmpty()) map.remove(destinationId)
+        else map.put(destinationId, JSONArray(destinationCategories.toList()))
+        if (removeOrigin) map.remove(originId)
+        stageMigrationString(prefs, editor, rollback, KEY_ASSIGN, map.toString())
     }
 
     fun setCategoriesFor(context: Context, seriesId: String, catIds: Set<String>) {

@@ -43,8 +43,7 @@ internal fun RootGlobalSearchRoute(
         migrateFrom = migrationState.from,
         migrateTarget = migrationState.target,
         onDismissMigration = actions::dismissMigrationTarget,
-        onConfirmMigration = { from, targetSource, targetSeries ->
-            actions.performMigration(from, targetSource, targetSeries)
-        }
+        onConfirmAnimeMigration = actions::performAnimeMigration,
+        onMangaMigrationApplied = actions::finishMangaMigration,
     )
 }

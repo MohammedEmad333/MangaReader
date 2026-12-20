@@ -72,13 +72,9 @@ internal class RootNavigationActionController(
         val active = seriesState.active ?: return
         val sourceId = browseState.sourceId ?: return
 
-        migrationState.begin(MigrateFrom(
-            active.id,
-            sourceId,
-            active.title
-        ))
-        globalSearch.mediaIsAnime =
-            browseState.source?.isAnime ?: sourceId.startsWith("aniyomi:")
+        val isAnime = browseState.source?.isAnime ?: sourceId.isAnimeExtensionSourceId()
+        migrationState.begin(MigrateFrom(active.id, sourceId, active.title, isAnime))
+        globalSearch.mediaIsAnime = isAnime
         seriesState.tagReturn = active
         seriesState.active = null
         appState.error = null

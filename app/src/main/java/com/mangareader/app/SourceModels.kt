@@ -41,9 +41,9 @@ data class Chapter(
     val dateUploaded: Long = 0L,
     val scanlator: String? = null,
     /**
-     * The source's own chapter number, from `SChapter.chapter_number`.
+     * The display/sort chapter number, preferring the source's `SChapter.chapter_number`.
      *
-     * **[NO_NUMBER] means "the source didn't say", and that is not zero.** Three
+     * **[NO_NUMBER] means "no number is available", and that is not zero.** Three
      * things arrive without one and all three are normal: a chapter from a
      * source that publishes no numbering, a chapter rebuilt from the download
      * queue (which stores an id and a name and nothing else), and every chapter
@@ -56,7 +56,9 @@ data class Chapter(
      * So anything sorting on this puts [NO_NUMBER] at the end, never among the
      * real ones, and anything displaying it falls back to [name].
      */
-    val number: Float = NO_NUMBER
+    val number: Float = NO_NUMBER,
+    /** Raw source number, separate from [number] which can be inferred for display. */
+    val reportedNumber: Float = NO_NUMBER,
 ) {
     companion object {
         /** "This source published no chapter number." Negative so it can never collide with one. */

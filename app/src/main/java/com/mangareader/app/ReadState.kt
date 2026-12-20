@@ -1,6 +1,7 @@
 package com.mangareader.app
 
 import android.content.Context
+import android.content.SharedPreferences
 
 /**
  * Per-chapter read/unread flags, keyed by chapter id (the same key
@@ -9,6 +10,13 @@ import android.content.Context
 object ReadState {
     private fun prefs(c: Context) =
         c.getSharedPreferences("manga_reader", Context.MODE_PRIVATE)
+
+    internal fun stageMigration(
+        context: Context,
+        editor: SharedPreferences.Editor,
+        rollback: SharedPreferences.Editor,
+        chapterKey: String,
+    ) = stageMigrationMark(prefs(context), editor, rollback, "read:" + chapterKey)
 
     fun isRead(context: Context, chapterKey: String): Boolean =
         prefs(context).getBoolean("read:" + chapterKey, false)
@@ -26,6 +34,7 @@ object ReadState {
      * Read state and resume position are two halves of one answer to "where am
      * I", so they are set together here rather than at each call site.
      */
+    @Synchronized
     fun setRead(context: Context, chapterKey: String, read: Boolean) {
         prefs(context).edit().putBoolean("read:" + chapterKey, read).apply()
         if (!read) {
@@ -40,6 +49,7 @@ object ReadState {
      * One `apply()` per chapter is fine for a tap and not for an import, where
      * it's thousands of separate writes to the same file.
      */
+    @Synchronized
     fun setReadBulk(context: Context, chapterKeys: Collection<String>) {
         if (chapterKeys.isEmpty()) return
         val editor = prefs(context).edit()

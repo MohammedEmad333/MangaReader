@@ -90,6 +90,7 @@ internal class TachiyomiModelMapper(
                 chapterName,
                 chapter.chapter_number
             ),
+            reportedNumber = chapter.chapter_number,
         )
     }
 

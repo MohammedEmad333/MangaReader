@@ -136,11 +136,14 @@ internal class AppActionController(
     fun bulkDownload(ids: Set<String>) =
         libraryActions.bulkDownload(ids)
 
-    fun performMigration(
+    fun performAnimeMigration(
         from: MigrateFrom,
         toSource: Source,
         toSeries: Series
-    ) = libraryActions.migrate(from, toSource, toSeries)
+    ) = libraryActions.migrateAnime(from, toSource, toSeries)
+
+    fun finishMangaMigration(mode: MangaMigrationMode, sourceName: String) =
+        libraryActions.finishMangaMigration(mode, sourceName)
 
     fun openUpdateChapter(entry: LibraryEntry, chapterId: String) =
         libraryActions.openUpdateChapter(entry, chapterId)
