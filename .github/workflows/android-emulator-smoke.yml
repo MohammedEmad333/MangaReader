@@ -139,6 +139,8 @@ jobs:
             adb pull /data/local/tmp/yomu-manga-migration-partial.png smoke-results/manga-migration-partial.png
             adb pull /data/local/tmp/yomu-manga-migration-confirm.png smoke-results/manga-migration-confirm.png
             adb pull /data/local/tmp/yomu-manga-migration-blocked.png smoke-results/manga-migration-blocked.png
+            adb pull /data/local/tmp/yomu-native-restore-preview.png smoke-results/native-restore-preview.png
+            adb pull /data/local/tmp/yomu-native-restore-replace.png smoke-results/native-restore-replace.png
 
       - name: Upload Android instrumentation reports
         if: always()
@@ -163,6 +165,7 @@ jobs:
             smoke-results/downloads-*.png
             smoke-results/settings-search-*.png
             smoke-results/manga-migration-*.png
+            smoke-results/native-restore-*.png
           if-no-files-found: error
           retention-days: 7
 
