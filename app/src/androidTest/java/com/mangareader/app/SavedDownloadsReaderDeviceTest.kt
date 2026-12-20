@@ -191,7 +191,16 @@ class SavedDownloadsReaderDeviceTest {
         compose.onNodeWithText("Chapter 3").performClick()
         compose.onNodeWithText("2 selected").assertIsDisplayed()
         capture("saved-delete-selection")
+        val selectionPixels = checkNotNull(confirmationCenterSamples())
         compose.onNodeWithContentDescription("Delete selected downloads").performClick()
+        compose.onNodeWithText("Delete 2 downloads?").assertIsDisplayed()
+        // Compose semantics can update before the dialog's separate window is
+        // painted. Wait for the brighter modal surface, not just the scrim.
+        compose.waitUntil(5_000) {
+            confirmationCenterSamples()?.zip(selectionPixels)?.count { (dialog, previous) ->
+                dialog > previous + 25
+            }?.let { it >= 6 } == true
+        }
         capture("saved-delete-confirmation")
         compose.onNodeWithText("Cancel").performClick()
         assertTrue(archive.isFile)
@@ -207,6 +216,20 @@ class SavedDownloadsReaderDeviceTest {
         assertTrue(valid)
         assertEquals(1, records.size)
         assertEquals("Chapter 2", state.series.chapters.single().name)
+    }
+
+    private fun confirmationCenterSamples(): List<Int>? {
+        val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return null
+        return try {
+            (30..70 step 10).flatMap { x ->
+                (50..58 step 2).map { y ->
+                    val pixel = bitmap.getPixel(x * bitmap.width / 100, y * bitmap.height / 100)
+                    Color.red(pixel) + Color.green(pixel) + Color.blue(pixel)
+                }
+            }
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun readerPagePainted(): Boolean {
