@@ -5,6 +5,8 @@ import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Scope display history to the configured storage and its current permission. */
 internal data class DownloadStorageKey(val path: String, val allowed: Boolean) {
@@ -52,7 +54,12 @@ internal object DownloadDisplaySnapshotCodec {
                     .put("sizeBytes", series.sizeBytes)
                     .put("chapters", JSONArray().apply {
                         series.chapters.forEach { chapter ->
-                            put(JSONObject().put("id", chapter.chapterId).put("name", chapter.name))
+                            put(JSONObject().apply {
+                                put("id", chapter.chapterId)
+                                put("name", chapter.name)
+                                chapter.pageCount?.let { put("pageCount", it) }
+                                chapter.sizeBytes?.let { put("sizeBytes", it) }
+                            })
                         }
                     }))
             }
@@ -85,7 +92,11 @@ internal object DownloadDisplaySnapshotCodec {
                         val chapter = chapters.getJSONObject(n)
                         val id = chapter.getString("id")
                         require(id.isNotBlank() && seenIds.add(id))
-                        DownloadedChapter(id, chapter.optString("name"))
+                        DownloadedChapter(
+                            id, chapter.optString("name"),
+                            chapter.optInt("pageCount", -1).takeIf { it in 1..2000 },
+                            chapter.optLong("sizeBytes", -1L).takeIf { it >= 0L },
+                        )
                     },
                     size,
                 )
@@ -96,14 +107,14 @@ internal object DownloadDisplaySnapshotCodec {
 
 /** Disk cache in cacheDir. A missing, stale or corrupt cache is harmless. */
 internal object DownloadDisplayCache {
-    @Volatile
-    private var memory: DownloadDisplaySnapshot? = null
+    private val memory = MutableStateFlow<DownloadDisplaySnapshot?>(null)
+    val snapshots = memory.asStateFlow()
 
     private fun file(context: Context) =
         AtomicFile(File(context.applicationContext.cacheDir, "download-display-v1.json"))
 
     fun peek(storage: DownloadStorageKey): DownloadDisplaySnapshot? =
-        memory?.takeIf { DownloadDisplaySnapshotCodec.usable(it, storage, System.currentTimeMillis()) }
+        memory.value?.takeIf { DownloadDisplaySnapshotCodec.usable(it, storage, System.currentTimeMillis()) }
 
     @Synchronized
     fun read(context: Context, storage: DownloadStorageKey): DownloadDisplaySnapshot? {
@@ -116,7 +127,7 @@ internal object DownloadDisplayCache {
                 if (bytes.size > DownloadDisplaySnapshotCodec.MAX_BYTES) return null
                 DownloadDisplaySnapshotCodec.decode(
                     bytes.toString(Charsets.UTF_8), storage, System.currentTimeMillis(),
-                )?.also { memory = it }
+                )?.also { memory.value = it }
             }
         }.getOrNull()
     }
@@ -133,7 +144,7 @@ internal object DownloadDisplayCache {
                 output.write(bytes)
                 DownloadIndex.checkCurrent(context, revision, snapshot.storage)
                 atomic.finishWrite(output)
-                memory = snapshot
+                memory.value = snapshot
             } catch (error: Exception) {
                 atomic.failWrite(output)
                 throw error

@@ -89,7 +89,7 @@ object Downloads {
         invalidateChapter(changed)
     }
 
-    private fun invalidateChapter(changed: Set<String>) {
+    internal fun invalidateChapter(changed: Set<String>) {
         changed.forEach(::forget)
         DownloadIndex.invalidateChapters(changed)
     }
