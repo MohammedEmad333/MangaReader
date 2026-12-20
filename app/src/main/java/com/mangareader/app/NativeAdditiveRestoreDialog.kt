@@ -54,9 +54,13 @@ internal fun NativeAdditiveRestoreDialog(
                     Text("Yomu couldn't preview add-only recovery for this backup. Nothing will be added.", color = MaterialTheme.colorScheme.error)
                 } else {
                     item {
+                        val categories = plan.library.categoriesAdded
+                        val assignments = plan.library.membershipsAdded
+                        val categoryLabel = if (categories == 1) "category" else "categories"
+                        val assignmentLabel = if (assignments == 1) "assignment" else "assignments"
                         RestoreDataChoice("Library & categories", selection.library, plan.library,
-                            onToggle = { selection = selection.copy(library = it) }, extra =
-                            "${plan.library.categoriesAdded} new categories · ${plan.library.membershipsAdded} assignments to add",
+                            onToggle = { selection = selection.copy(library = it) },
+                            extra = "$categories new $categoryLabel · $assignments $assignmentLabel to add",
                             countPrefix = "Titles: ")
                     }
                     item {
@@ -65,7 +69,9 @@ internal fun NativeAdditiveRestoreDialog(
                     }
                     item {
                         RestoreDataChoice("Bookmarks", selection.bookmarks, plan.bookmarks,
-                            onToggle = { selection = selection.copy(bookmarks = it) }, extra = "Optional. A bookmark removed here may return if it was in the backup.")
+                            onToggle = { selection = selection.copy(bookmarks = it) },
+                            extra = "Optional. A bookmark removed here may return if it was in the backup.",
+                            uncheckedCountLabel = "available if selected")
                     }
                     if (selected.any { it.details.isNotEmpty() }) item {
                         TextButton(onClick = { showDetails = !showDetails }) {
@@ -95,6 +101,7 @@ private fun RestoreDataChoice(
     onToggle: (Boolean) -> Unit,
     extra: String,
     countPrefix: String = "",
+    uncheckedCountLabel: String = "to add",
 ) {
     val tally = lane.primary
     Row(
@@ -111,7 +118,8 @@ private fun RestoreDataChoice(
             val blocked = lane.blockedReason
             if (blocked != null) Text(blocked, color = MaterialTheme.colorScheme.error)
             else {
-                Text("$countPrefix${tally.added} to add · ${tally.present} already here · ${tally.skipped} skipped")
+                val countLabel = if (selected) "to add" else uncheckedCountLabel
+                Text("$countPrefix${tally.added} $countLabel · ${tally.present} already here · ${tally.skipped} skipped")
                 Text(extra)
             }
         }
