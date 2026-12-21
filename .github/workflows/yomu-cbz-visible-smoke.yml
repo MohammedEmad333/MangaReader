@@ -1,0 +1,267 @@
+name: Yomu synthetic CBZ visibility pilot
+
+on:
+  push:
+    branches: [bench/yomu-cbz-visible-smoke-20261222]
+    paths: [.github/workflows/yomu-cbz-visible-smoke.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yomu-cbz-visible-smoke-20261222
+  cancel-in-progress: false
+
+jobs:
+  pilot:
+    if: >-
+      ${{ !github.event.deleted && github.run_attempt == 1 && github.event.head_commit.message == 'test: run one synthetic Yomu CBZ visibility pilot' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      BEFORE: 5fe5d211d5bd0c608f02fc1b973472843c5efc84
+      AFTER: 579ec8f1fd45168f06a47c9c16af7fad00063afa
+    steps:
+      - name: Checkout the benchmark branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require an accelerated emulator host
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Assemble both test-only arms with the disposable debug key
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD^) == "$AFTER" ]]
+          [[ $(git rev-parse "$AFTER^") == "$BEFORE" ]]
+          bench="$RUNNER_TEMP/yomu-cbz-capsule"
+          mkdir "$bench"
+          sed -n 's/^# CBZ_PAYLOAD //p' .github/workflows/yomu-cbz-visible-smoke.yml |
+            base64 --decode > "$bench/capsule.zip"
+          cd "$bench"
+          sha256sum --check --strict <<'CHECKSUMS'
+          60fedafb000a9f0a08998d62a184da68077efd72b1704aaef659e3d9a4cbe815  capsule.zip
+          CHECKSUMS
+          unzip -q capsule.zip
+          sha256sum --check --strict <<'CHECKSUMS'
+          fb8f607e9c04270f3df207e020fc1c650d85a8a4339fa3efd040f759cf363d3e  yomu-cbz-before.patch
+          386242f46bc939249e5ef9030258c8463baa938e3e22dd9c89d7e52f602bb7ba  yomu-cbz-after.patch
+          CHECKSUMS
+          cd "$GITHUB_WORKSPACE"
+          path=app/src/androidTest/java/com/mangareader/app/SavedDownloadsReaderDeviceTest.kt
+          # Both builds share this fresh VM's default Android debug key.
+          for arm in before after; do
+            if [[ "$arm" == before ]]; then sha=$BEFORE; else sha=$AFTER; fi
+            checkout="$RUNNER_TEMP/yomu-$arm"
+            patch="$bench/yomu-cbz-$arm.patch"
+            git worktree add --quiet --detach "$checkout" "$sha"
+            [[ $(git -C "$checkout" rev-parse HEAD) == "$sha" ]]
+            git -C "$checkout" apply --check "$patch"
+            git -C "$checkout" apply "$patch"
+            [[ $(git -C "$checkout" diff --name-only) == "$path" ]]
+            if ! (cd "$checkout" && ./gradlew --no-daemon --no-build-cache --console=plain \
+                  :app:assembleDeviceTest :app:assembleDeviceTestAndroidTest) \
+                  >"$RUNNER_TEMP/yomu-$arm-build.log" 2>&1; then
+              echo "::error::$arm test APK assembly failed; raw build log was not published."
+              exit 1
+            fi
+            test -s "$checkout/app/build/outputs/apk/deviceTest/app-deviceTest.apk"
+            test -s "$checkout/app/build/outputs/apk/androidTest/deviceTest/app-deviceTest-androidTest.apk"
+            printf '%s\n' "$arm: exact checkout, test patch and both local APKs verified"
+          done
+
+      - name: Run one synthetic pilot on the same disposable Android 11 emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          avd-name: yomu-cbz-bench-actions
+          disk-size: 4G
+          emulator-port: 5554
+          disable-linux-hw-accel: 'false'
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -camera-back none -camera-front none -memory 3072 -cores 2 -accel on
+          disable-animations: 'true'
+          script: bash "$RUNNER_TEMP/yomu-cbz-capsule/run-hosted-pilot.sh"
+
+# Checksummed ZIP containing only the synthetic benchmark overlays and harness.
+# CBZ_PAYLOAD UEsDBBQAAAAIAAAAIQAzPLhkoQgAAOcVAAAKAAAAYW5hbHl6ZS5weY1YW2/buBJ+96+YdA8gqWsrVq5Nsj5Ats0C2dNNiybdl8Rr
+# CBZ_PAYLOAD 0BJlE9UNJJ3E9fq/nxmSkmU7NwOJLiTnPt/M6Jed3ZmSu2NR7PLiHqq5npbFfufdu3ffOEsgLvMq45rDeZHIUiR/fi+E/jYrCi5B
+# CBZ_PAYLOAD S1aoWIpKqzOopCg0KEbbE8iY5kU870JRahBFyqXEt4lkD6BFzlWI9Dsir0qpgclJxaTi9XPO9LS+l81bpZkWSotYdVJZ5lDhrkyM
+# CBZ_PAYLOAD wS1/pUOdr5dX1zCARQfw5415WkrunYJ3mPLDZC+KksNx0o+P+h/S/l4aR+OT4/2D470PB/vxIU/jDwde155kqebSHDw+4fGHNEqT
+# CBZ_PAYLOAD g8PoCI8dsYPj+CSOjlh6nLKk3+8f7bOU4cFl5+PF58+GvadylmW9ePwTafheXGaJ1wXvgcncC/AmQ5X5a8spvjZC+F5RFtzrBsvO
+# CBZ_PAYLOAD H5cXnz8RC9+jzbhXTRldKlmmIuN0G7N4am5kOSsM4YpNuDJvuJrlZi0R+ErT3XiuadHobX8eqwStsLG5PIhET+lmysVkqi0dlszp
+# CBZ_PAYLOAD JisfUES8mVWVvYlZpWfIxws6l1c3JKri2rdyB9BD27wu+Eo4EmHZ6XQSnoKJER8jKDg1wooUfIouyUPFmYynvvT++fI/uPMjQJX0
+# CBZ_PAYLOAD XXCn3v8HqeCRLu36K2gpCVBK2DqO4XPz7ftfF1c35zeXX65GH798ujiFXvQqpTaVP84vP3//dnG9s7Pz7xZFWrz4dLpGzClEP8mE
+# CBZ_PAYLOAD 4vA3y2b8QspSku8xQ5o0TNAMSoliAvQv4z3StJWInpVM8riUiULrI4NUFAmG41P6XeP1+/UpzMt89nH883fM2enAD98HT2iL9s54
+# CBZ_PAYLOAD 4TvSAewMIHpJcP5Y8ZgkxuAFirxMQyYwkJ2I5QOKl4hY+z9F5SKkW0t+2x+GSqNGfhCqKhPa9/6l3KB3sR7cyBkPLB1McfjB5wgy
+# CBZ_PAYLOAD QAHXkqh8uMWFIXJBZPLrx0YZwopwwu2KicqhUco8UnQOjWPpyUbm0IEZmDxfHa1DeNgF/2VfIpMuVEgBCcc8yyAXiBQ6njqbmERF
+# CBZ_PAYLOAD eaM9EnCdOAwG0MIV4BkSPzmqtbGbTaIPSQtLqlbAJX5r5T3sw+4uHLwkrpoXesoRciGeYloj4k94mXMt55uCowAul9JZlpkV37vt
+# CBZ_PAYLOAD 905YLx0ujg6WFE4kiEvt4YtmEsU9ywSF+jwrsQa5Qw0ra3YLXEal/jPmWgNSa7G1o7/h0VccFk/FPcdk+8khKdFupKbRjwIPb9YN
+# CBZ_PAYLOAD 4GIJ8XMI/x3Afh9YkVieBGXD1aNFVbtrr7XNgWy98CY78XyG9RZ9jb5hCdNsQ6g+/FaHAeG20XvvcIS1q/4z/Pv03uyzsD6sj1lw
+# CBZ_PAYLOAD t8f67WNrKNio0JQAo0T0JhXKseLyHsHCdAcauwjVQBkSK4iyqwMYyTmT6BAytsJ8YkIqx6TBHCzCvs02GxBdyMsE/4vAAAYuUSKb
+# CBZ_PAYLOAD doGe13apVY4LzXPlr6N9DTq0lXbaI/RG0CNC8YT7Rij4FbVfWlcUCX+0ci0b2CIIFEY1tbIRYdkA9Azh3mLW0EIc7Wyq/vPlPlgJ
+# CBZ_PAYLOAD i+53wOi4n67pseWM1EuQq4ixdXN9HCyQwNJrkbSEalwlpzhObiXEFTQYJWXtixfcn3qII6aaLai0NN7rbZALlmcwK5pls3mDYa/h
+# CBZ_PAYLOAD Fyyd9HUEYVsrZFnkHPtTtP+zpn2x6wmCTZct21WxxeMNlbHO1/Ovl104//3SdhCqzGZalAXiXYoNM7BYlkptKNOK1iZMT9suJ2kW
+# CBZ_PAYLOAD vlxBLSJvg3hOiVoFA5sboOkelptqPONAbE17IkG1MW6yBrFNirWgk7guasreWj+xaIn6inQ7axVwS8JtQxv8B5aNZ3mrmJBxVW3d
+# CBZ_PAYLOAD WkxCL1sosNcqtCyz2uIYF13AqOiCiYku2IjAUGo5PazKyuGEGYTQMuhcWODhZRcvY3MxBJaPC0sBg9rkLAIvf4yzWYKhPZ4DoomY
+# CBZ_PAYLOAD FGdQDBYGRZZQcYNYu9QyeG0m3jn2EAYxIVch/C2UGGNcGPgOQwPbMJYs/sE1aVqndWLHMv7IYg2pZDlHelyhGszEn53Q1jl94plm
+# CBZ_PAYLOAD YOainp2rUEI+wQNoPIH4xxQuhTiHCZr0cp4IVsCY9CNbx3ijjXuxT+W8UFMUIMGGNjYcjWHC7RB/DpBXTt9C4vWIrZ1xVzThB7uw
+# CBZ_PAYLOAD oJ1tXKOfyzOCCDT2KdzWYPdkHRluIn7kKpEB/eFmlVmusXKLXZhgAFS0xzHf1q/+ZSUGnqDJbzUIh9bKmOw/WqljaAaoZcSP2vi2
+# CBZ_PAYLOAD MasF21XNtAc0sT3BoekdnuSzRao66RMhnMx5QqfrFmLj9C3N+mHMReb3wxNsSm0xRzSPhs9QbuHkM5LWvHqEHnUr80axXbiAjYGj
+# CBZ_PAYLOAD Jdy7nHIBfbvIytMwSimbp8LcDc+Mtk0HY9Nuge/M8hl4W2xcFHgUUT1rdXdc1owW5rWj4N65omyShTbUhjC7NqLZwhzOcyaib322
+# CBZ_PAYLOAD MkUPxo2RENnaBhs3u7ajYyN+x3iU7EnDm4ve2/qLC5JtXtlPKcP10W24Rj0zo+C2LxOcAg2vhBi1NHrKfVOE1GeoRG+nsgqAag3I
+# CBZ_PAYLOAD EgN/5P2HlfsnUxsA9jsEDelFSrUwJjRCrbG1DdAttm3NmSjqxDafMiRKW3/6Cs/lZEZ15KtZ8RHHzDiPzh2MRkkZj0ZB62TIkmTE
+# CBZ_PAYLOAD 3BHf6/VM2mBu63nFB8i7iwKnDCfuQXTYxemtFKjvoAGqqB/hLE3Twj2TAy8Kw6jf917g0PrSh1wKXFAD79eaIX17c7USF2BQ0zAX
+# CBZ_PAYLOAD olK30KaqYzQOVziPR8kttClscVkBIE6bG00IEgkZhmyR+PabEBEJKV9Gmj9qbBdXwYuFlVc4Aq26gi58uTY3ATBFsI7ZnW8UDSs+
+# CBZ_PAYLOAD fxSarJV6C+KwPDUtDG1f3hXOWmvSbU4mRimLaJ2WMCtZnpRgi/tVaT7/IGWFub4hRKeDXdJoVGARH43M0DsaUaiNRp4laeOu839Q
+# CBZ_PAYLOAD SwMEFAAAAAgAAAAhAFuDy1TsBQAA2Q0AAA8AAABydW4tZW11bGF0b3Iuc2idF2tz2kbwu37FBisBkggbJ05SiDJ1bLdNJ409OEln
+# CBZ_PAYLOAD SlzmkA5zg3RS7w4wxvS3d/dO4mEcJw0f4Pb2cfveZefB7lir3b6Qu1xOoM/00NuBU5nMYJApYBDzWETM8BhiofNMs37CgafjhJlM
+# CBZ_PAYLOAD NeAo4UxpMNMMchaN2CXXkEkwQ2ZWVJ7mBgI+RhqR8wETiTfWSFqrwxxyJaQZQPWh/iKrUP1EiBaosQyW/HoIQbB6PmCTeCk8ODvt
+# CBZ_PAYLOAD fIQ+R20RkecNlo9K0HBtLMwGhqsl1kFL5IeTP3udk/NP7z/2jt91oJszofRFFd482m8DvxIG8Hfhdbvg70AYwku4uSmOr+DigiBr
+# CBZ_PAYLOAD jaVo0vWWso8egb8P4b/w91Lt7l7w08UTf0OA5kqwJPT3PWdADzUO/Wftwp4eqRz6z9vOAoc9KCGHfNGGbIy/L9tg7Qj9+atW0Dxw
+# CBZ_PAYLOAD +tsrq0et28T3b+y3VeWmubdX90nTBxgq8FHKhm42G9BbQkLFX6lXWUGkAIFL5VaARbUhzgC1CAbgk6Q16YSS3BtyxUO/dnR8dvjx
+# CBZ_PAYLOAD txCiGD2JMmqxUJKl3EF7lXqF1Myncd1jcb8XpXFYwwMEGtHOh5W6tbdW8ecFSffni0UFLrkJtMF0rlOcYj4REd+K4RaXHvIkId5c
+# CBZ_PAYLOAD ZTmorDHiSvKk8Q9GE27AKAhiqH5RVSu1uSEQwx9uSyRGSgxr1roEBDTWWiCh2syrzgoipJjNsnQcRP3roM9lNAy6h8FfLLjG4PWC
+# CBZ_PAYLOAD 25n0HWbomW70s8z0oizNE04V/g1TBorz3qh/hzlOcjyAYAS7MTPstk1sOoLqyYfjst7Bfw6LwrxCrDWxrAoqmPI+uDTQ3Hv+6uDl
+# CBZ_PAYLOAD i0KdrabxgaP22HGwGWkkhl/FWyB2ytay4pxija26TkeYXi61MOcrHlUVuqSRMnnJFGcxV9gmco9yuPcVZIOQXsrNMIvvxJ+zCY+P
+# CBZ_PAYLOAD s6lMMhbrjkUc2+z7iJw7NqApUyNLdzRkOVbNL1ir5rPQArtIh+txys8oCtFYKS5NWK16cw/wU/qCMo38UXQROroW4JxUoTyqrCoE
+# CBZ_PAYLOAD TxZdsUK+mfL9sUjixkDIS67si/ewTVPQ4prfTxFzqYWZWSI9ZPsHL9BEF4cfai/eAt64GNIkEyqTKbqpYa4QdbcSCEKUSckjIyao
+# CBZ_PAYLOAD CqA78oRJHqRZjENOUv/+Cq+eRDAVA0FT8R4yslPoVGgdjPjscsxUbDtpREhMTp2yJKGabkVZEq+BU6ZSSJi65CvsClzDDhDDVUti
+# CBZ_PAYLOAD /6QuWmRENhAJttI5vfOw9XjRhohFw/Jm53FrYQlJlVpNZWMZh3ttsIfXoU2LAnrypF5fyqUPvqzDmouJmzz1JU4MSmkP9237IF4z
+# CBZ_PAYLOAD 5LLgsuTFMEPMQCw57XRBm+x0mRO19eLGy8UL1DKKGoAHIeWASivYGNxLG9RrHCQcNSr0LqmBhWvJhnfherZhl0g0J5plzlmSVdJt
+# CBZ_PAYLOAD 2FB+bmeCkDhxMNyBImUr/4/ebNOXDYBs2kDe0uWeGZCnENHiRgpRIW01/vNxFHGt0VE/ILLslN8v12Urla5f5G7g24QNfJtOAdlK
+# CBZ_PAYLOAD pbzBdbciLLUeVGMqfwim5EdcaKKEadoPXJOuwJctvyIRTdi31ItPc/MOq3MmMUuMiJar6AbRIeZUkX73SztzNlHHdafKBvqILEWk
+# CBZ_PAYLOAD tXgT1SHrEWW9cNczK2/vMhmrTMRXdhg1cIGWOHwO3eXvn6QwHXtlo8LpPavJhsQdoD2q6I5MuimpXcwG4wT/FPAJVo37Z0B7PI5d
+# CBZ_PAYLOAD Kxrsmxuy8hk6Wj4Daui02FXKF+H16+r7Z50/qp5I80wZ2kRwt8hS3FjNMBF9KO7PEPRoTaH7hqDBZmp7T+3mgr1v0m1e1B0jkyyZ
+# CBZ_PAYLOAD XfOSMce/JNwzatZy7ZDAGkmrLVn3L+oNms9YxlemVq97/CriuYHaZ5aM+YlSmXoKp+f2UAemgTtZiglsCeczbXh6gt6pDarzNaGL
+# CBZ_PAYLOAD Fsw5LTZk4NIddrldHuxX6R3nm93CgEY+w/gHbk0v53OxmOw+DuauOT21DWhB9bCMJdUOzk/cIWZu5P0HUEsDBBQAAAAIAAAAIQDl
+# CBZ_PAYLOAD BpCPKwMAANIFAAATAAAAcnVuLWhvc3RlZC1waWxvdC5zaKVUbW/bNhD+zl9xVb1I2iLJTpsvTt2hS9M1QBoHrRtgSIKAkk4xMYok
+# CBZ_PAYLOAD SMq1m+S/70TbjVG024cJMEze3XP33Avv+bOic7YohSpQLaDkbs6ew1SBnyM4oe4kQo21qLjHGuba9X+XH3I4aYUHreQKuDFWL0js
+# CBZ_PAYLOAD 0Xlo0fOaew5c1eC6tuVWoMuZQw8ZdhqMMNhwIdkcLU4GyfHbizez9xOoasgyiAZJLaziLa5vwyiNYG8PzJc6ZWMS3H/8fH5+8vF2
+# CBZ_PAYLOAD dvLhYvx721HIEgPbWjijHS+J8Yan7ZRC+xixqysY3P95Onv/+Y/bN8ez0+n5p3H2CJMJeNth7/+b3+lWcyZUt4SbG8Yn0WAnaLHS
+# CBZ_PAYLOAD bZeV2GiLBeVelJ2QdaE7bzrvSPJ3xMofQXjj0f4MQZcfYarya2aE1D5iooFnoT9UhL50BWWXYdtJ7rXN3Tyigj2VIOOLGrba7PDw
+# CBZ_PAYLOAD 8CVcM6AvGvCixoWocEbt6ulkT9e85xJMqHtWizrY/NQ827FaQ7cxyv+OUf7fGFSyCEbw+t/Klkt9F8HB673RUT8jKkDNys+1egHZ
+# CBZ_PAYLOAD ppLR1tmrV/G7F28vY9ZY3YLhfi5FCaI12nq4oCvbnC1uT27lGP3y3jgXyqH1yXC/F+fc3i2uRjfp2htXXK6+4tab4dYhMzAJfpNv
+# CBZ_PAYLOAD 9gdk7+bcIGlsnLiWS9mn8yBJjTunRssabZolFR0evnDbPiitMM2uhqObLFnP50OYufQ690sfM8Odo1cxgSEjJTSCXopQ4IgP1onJ
+# CBZ_PAYLOAD 76Quk/jXYJym41Armjql+4TzppOy5b4isj2//YDP+5e6Me2/SitP7waDwNvVkyYknASMRV7felz6JE139IHcbxMYBRkuKzQekumn
+# CBZ_PAYLOAD E2u13YdLLjsM5514xgrlkyY+VZVujUSP0GdG64V8uZWinntRgeO9cgz3IT7thvYxTtkWfLyFfg9whFjzeiwOhkdUCfCipaVI9XCd
+# CBZ_PAYLOAD pC52pRRujnVO7vrR2VCn1ThijVhHaCD+xV2rGOKL07PpDKbnZ3+NYcGloD2JDmgzdiasSyOWKGndeqy80OoolJ6DQUv9armqECrJ
+# CBZ_PAYLOAD RZvHjPbxekHS4BbrNbvqGxexfwBQSwMEFAAAAAgAAAAhAEalrHbuDQAASCoAABQAAAB5b211LWNiei1hZnRlci5wYXRjaK1ae3Pb
+# CBZ_PAYLOAD NhL/P58C1Ux7VE3TkmM7TuacRn6lntqWx3Kauet0PBAJSqgpgAVIy0rP3/12AVDiS3LSKTOxRGCxWCx++8BC29vbhO7QNN3RKtyh
+# CBZ_PAYLOAD IlKSR3dMZzt/0Ee6E8rZzoyKCVWMRkwZwhF9ZNGpnItE0kjfmo5T9shDhuOCh+zV1tYWGf/TTD98INt9/4Bs9f3+Afnw4RVJafhA
+# CBZ_PAYLOAD J4wAv6DELwB+r8grwmepVBlx0wehFBkTWXCCn08gpOuXahL8kQueBQOtmcoCaj6uZXadJ8mS7EFmCRdPwEbJPOOC6SBO5Bzek4SF
+# CBZ_PAYLOAD K3a4wgAIEpwwzJXCOWkmZzwMBubjUorJN5AfS5kwKqojNANani2CK6Y16OCUT0BNVRoug+NFxgZK0cUwz9I8G2WgodmSymkG1wQN
+# CBZ_PAYLOAD mgU5B8agyYyHOhgV3wZhxqXQ64epHOhmLNCCpnoqs3PQS506kMBxoTM2O0lk+NDWfZyLKGEv7dtnBdvLVINsAu1TlPuYZzOaru8/
+# CBZ_PAYLOAD kYlUBk17+win/X2/f/jWAAqfDxOWvbvNE0YeaULcEskRCUF1GTux79jvde2AVPFH6DHkXOhM5TMQl6LOYNhFteWWTTg0LAKYpdaF
+# CBZ_PAYLOAD /F5tGREQ8iTOBRkzEU5nVD0Y8ziZ0jRj6pwrnf3KNR8n7JZp4HADCPC65C87HB8UhqqJ3izBQE1Mh4a5l0Mr9gDdaA/wcady5iFL
+# CBZ_PAYLOAD HAhA4mLidRZylh+jjMMUltPpkqMj0tELkU0ZIGebzfIEsKw6JfYAlvJijosVGt6O7vnVlv1S6BZ1sXHgO2LRAxKQOc+m5/wpyxUj
+# CBZ_PAYLOAD f5HYfdt+X9VOqmTME9xZxf7MuWLO4Nev8caO6HS7VU4hDafsSkbfwusExzQ4UTX7Bh4DNatwsH7r7M+cJtrr0BiU1PGRZ20W8F8i
+# CBZ_PAYLOAD +oZ5bpEeZgoyeSGyMlQcBw/l5oJolg1jrzNmsVQMpnYydMkPP7hJgagXBP1eryZSCgBGrM6nTBDPbU0F0Ph09IwmyXY4/tKB7ST9
+# CBZ_PAYLOAD 3Vp3AktgptsvXmKZQEQw5G8PquQs0YgKwpSSyut8Eg8Cwg9ZordASBm8z1WxLXd0TEomIP4SU0e1+Zsq4zHxKsO7ZRzBeCEF61gh
+# CBZ_PAYLOAD Vx0rJUPYiXCZc1pDgcFRmjpvCULVfFKQoWDZMgq2oqfvkxHLIMoBJD4mckwT67Ayb8W6cMzggmTyyFRzyODi9uZycH12fzU8Pbsf
+# CBZ_PAYLOAD Xq8Fa+9vTdeZ85jfSwFq6NU1oIxfHOD6LbZ+JK/JDtlrozIBAQjNZ6AmY6//9o1P9kEJ/b3XNcZCKgAhUC9d8w0Yi53juyPApE9u
+# CBZ_PAYLOAD Bh/P7k+Gl8PbVqE2ji1JVPcy1u2dctU0XefjgomUEcaCIKWYR5yjEdVVbvx4Y0DEEpZBDKlPCuEOOmwoQ3beSgyfnA4/X18OB6ew
+# CBZ_PAYLOAD 2Kuby7M72OjB7S9n9WXjAo2/Ax7LDC8woAY252B8hTih3WqflOW7iBprOAfQMK8zWpqqk4rMcgicOZgMJTGocmpNhzywBYBkKUfA
+# CBZ_PAYLOAD niAE6sZqU7pA2WwuBcJWcqsiYlMR4tQ/D7Z39w86NQ7SpFl2j9osfLWHxrBr/q20QSvFt21NyZEUEEgVw00/GX8ZZXSCDry8U1V9
+# CBZ_PAYLOAD WlVo+FAsBvHGX0Bc8BGsu8HVWQ43zlFfggItcsFLG3aVAFvTqNOGITs6Whpnt7AIowxrWU0eOo9h8naFdoJUTJyX7HSqYw1clxti
+# CBZ_PAYLOAD 1wwhzIW3LthIBKpSmbfnk3/1/tUlW26qLh4gkkV9d/CZQ87NMKnWnltat0lUgVGQpxFkMGvIn9fq29H/TAHERzWWkfmAJfwhubgr
+# CBZ_PAYLOAD VtTp4FZ0vu/tPnWCGJWZeZDEuaCNeTDZ3d/v1ieiKpzyR7uodiXX9FCCplHHHVishUJJu7V19i5LC23FfpqPE66nhX+ANG/8pQ3C
+# CBZ_PAYLOAD BoDdlp1ud0zH/+0GCROTbArqAq8hQUUlM+MZeQ/CdTdsBAZYnKBQTjVK2/BbX4xMmTCeBldhJH7JxfmkLH9JxXikNRqG9EvxWUOz
+# CBZ_PAYLOAD +FQX5mKqM3FAgOZfWHWFdgfYLM0WxpBrXgzcJR54rEC/sAXkG4W0EFXg6KBlrkKGUrtk3KuvpuM6SL+SnGhI4M1hpaEOmNNfOYaq
+# CBZ_PAYLOAD POB0Mwwe/4GMdITfba7vGfPN00985A6eXh2pIubmDFRaqk+m8CnVot6sGZrCDReCRUORYH+MccavMrVkYJd49EoyXSF1vVcs4hRA
+# CBZ_PAYLOAD gwoAkHRwZSGobmR6WV2i6gQJHyuqFiewzokVU4CDRxYJoxod/gYGjQCe8PDhGulXtQevnn0jxhYvEckxgAvyLizNLJakrjjhmeWX
+# CBZ_PAYLOAD RgBK6kaxswNHUZ5xmgAeCQRuTJej3BQXIPfisM/gOgD2UvhEMJgKYricGcq5OfRHxMElqMXNVZLIZ4CuS3Qgqum1sFahXeorsjb/
+# CBZ_PAYLOAD fgVKVyDh3ZTNMAhDGjYK8TssGM9DJ6sWhEy2SKWpKywcOu+WDQAFsACzUwa25qXhKCooD8FtmNxuxmZj9L+u0DTCDq/F7ouR1BZo
+# CBZ_PAYLOAD SmM9wwzjwSBNbf3GufOEtaRbhtq3dlbxFPWZcl6a5FbK7BM/5iLCxL3J1cK2hNMNS1DAC1gjSzhuYp3FMNksql+s3AfB1jC/pLlA
+# CBZ_PAYLOAD R3wWxyyE84QdgJpxXwN01ucAtGVqWnV2a/VR4+yUt2aD8SmXx2B+MyBwJUsbPyHFHCqTzq1SpO+s/ZPnotIIQ43BNhKu+lOxWAS+
+# CBZ_PAYLOAD Z3K8zYMwxFn2cGh33gPl8owkGCo3rLB4nEMxBUJISgciguOd17uEY96qBBiwBPTBIhAvwfLhNRVSrwVJ8azZjA1da5ptJY8jBi5l
+# CBZ_PAYLOAD SJMbJR85bIVn3orjc2pbNakBcaMaUIeI5DtFheZ4ZkVIe4hxUyFr9tlYElwPr89Q7xYasHscQIE4fWQFDl7UPzIfmZGlWf8JpdWa
+# CBZ_PAYLOAD aq/WiOeYNzhPK8U1ZEmfeTY1+Us5I6idZOTc1dwv9CnXaUIXLKr7u4LrnPLsk8h44u3f93o9NOQqzi1Wa9JVMiMXqle11VAxJkZT
+# CBZ_PAYLOAD Odde+fxdk2Bt8lfKJ5fJIqRkCYgG2RfX2ECea9xMBlY+zW48nRYaBjeOJtmsAKAOY5aF02XVHpUPSaPNgX6rF/ODoeX0e2DdYH2t
+# CBZ_PAYLOAD tZqRysVQXFEu4MgdtiGw8BToZf6WjZeU6BbZIKvtKeQTQ7vz6G9QN9va7CRJ+ROoNyAQxaFLgFFDgCKQUUDQ55pAehU+wJE6IuNF
+# CBZ_PAYLOAD gyVmGxrzSiJj85JQnUE6MqHGCkPAMFaT8TSFvcC9IIyxLE+sT3lkQcvmKQ4Hc7SQslut06nlZCa9BXI7rklXTHVmqrnlI1ZB4aTF
+# CBZ_PAYLOAD zKBX7Z1PEZRfsVVku5D730dkt4c2V/xvjwUuYTeSv8y+5YhtSsAvG+c6P4gxDsu6G9xkVXF/R8jiKRS8tbWeZgzofPim0GQc1Atr
+# CBZ_PAYLOAD +JqZ60Ay2/JNkpjMAwT5BIn7ixEBn7IydcJY6r3evdxsxyXL70DOqzDFcXUhUzCaU00EZIfOzUfmfgfwiDa32yMaDpV4WoZmEcl5
+# CBZ_PAYLOAD x28KVd5vGOg5QG+RfjcIVm91dH99BCryHRt73hcW89zOwDjTCzjAtu1v5fLZa+aIvxWZ4e9rnWhpJJyMAnO/sXkLiuJ0gihxh+sN
+# CBZ_PAYLOAD VTB7k7y8JDoZfzH3RHDMTSByDWOvHUwQG33S2X/zloWHcT+O9vb7B4dx74DuvQnfhv0DGr+JaQQqPXhNY4oFW3ud4q8uQHx7j7Qs
+# CBZ_PAYLOAD YBbK8Mv1Mr9S02rBgxGmfO/Mkyj49ex2dDG8Dkanv9xfXN/5TYrRp5ub4e3d2en94PhiFBh/3zi9L/mvzqQgpKmX6CCy2c0VA+2F
+# CBZ_PAYLOAD OpjzKJvemGDlf9WAKeOTaeZGtM9bhWLhvP2aL1i1l21j1Vp4l5ZJ6lXH/3VeiNP1XEJDzMQqTq49d+GRlBPUZwikArKnBvJazKd6
+# CBZ_PAYLOAD hgoT6Pbaanmt98mVSxhzW/eOuHIGVuAgyLwjFyLrQmvxK4r6DbvZQFcXNBy65M3Boc3t+ruHVWK7eeZ+GkfZC6nSFSYkH5gog9oj
+# CBZ_PAYLOAD AmLBPmj4fLClkpvrj8CAPnJIoLMpFYS6asm2kXR5PKmyg4FYdoIxoKgFeEqZ8Aj+4mibKjnfGQJHOOaAV4sXZr6SAw6qy4BzSyTx
+# CBZ_PAYLOAD mnr1y5Vb0+S93ts/fHtZKxvZXMz8DCEzOvSK5Vt9oPsEx82eWu8PFub+Ent3rNqaJE9Lku/bSHBrnozXt/PukEN0+oUQb0wDnrkW
+# CBZ_PAYLOAD hshtkqNybwVZ18KiJZHvPcVxzzzLejtsilVVIGBXsa1P9DQhu3vrL1nG5qcr6IPNl8D+5sS+eKlzFEZ036nPL0hPTJ4fDG4/Ht8f
+# CBZ_PAYLOAD wlO5pQdoiLaSXOvPg8Dz4w3aXySFpLmtxlAK2GMnJ5gmIEZ7S2Hs+7m5hQgAvD7p93o+smxL/qEZ9LaUpp5xPX+Fd3CSQPawCJNK
+# CBZ_PAYLOAD teyrfEA5zazavvUIP9VN39lP83o954M8k7Pirv2BWdamPN0lP70rtkOYH5e9vEcopmBUedSIBOdWKxpMbX+SFsBc04COtUfBg4+7
+# CBZ_PAYLOAD mKgfVnl4r4PgTTcAkx7GsLFoa0VbCPEUS0rt5aSlBWP2aNaBgcUEILCqH4u2wrT6sMWLVfPSmPq9lk03i3J37nDeN9N0fbJqCV2i
+# CBZ_PAYLOAD D8ZZop0g6xq1bVvRr0lmV0zGCYC3ysM0hW0H/2f4976i07UodAvfjELzvvqNl0luols5H6YAEzx62F8/fsYj2rHMpiPwzpeQUOuB
+# CBZ_PAYLOAD Yj+zJPJw77FqqQ0Jdh9jwg0qo9pe5rpyPGmfC2j+wblsUfH/UEsDBBQAAAAIAAAAIQBrP3/sSQ4AAKErAAAVAAAAeW9tdS1jYnot
+# CBZ_PAYLOAD YmVmb3JlLnBhdGNorVrrctu2Ev6fp0A105aqaVqS7djJHKeRb6mntuWxnGbO6XQ8EAlJiCmAJUDLSut3P7sASJEUJSedMhdJwGKx
+# CBZ_PAYLOAD WHx7wYLb29uE7tAk2VFpuENFlEoe3TGldz7TR7oTytnOjIoJTRmNWGoIh/SRRadyLmJJI3VrOk7ZIw8Zjgse9KutrS0y+reZvn9P
+# CBZ_PAYLOAD trv+a7LV9btvyPv3r0hCwwc6YQT4BSV+AfB7RV4RPktkqombPgil0Ezo4AQ/n0BI1y/TSfA5E1wHfaVYqgNqPq6lvs7iuCB7kDrm
+# CBZ_PAYLOAD 4gnYpDLTXDAVjGM5h99xzMIlO1xhAAQxThhmaYpzUi1nPAz65uNSisk3kB9LGTMqqiMUA1quF8EVUwp0cMonoKYqDZfB8UKzfprS
+# CBZ_PAYLOAD xSDTSaaHGjQ0K6hCCdPyGQy/lKi4osOpDBcLDYoFGYcZQcWahyoY5t/6oeZSqI3DkpjqsUxnwaUMaVzX/cqINAPOMxYoQRM1lfoc
+# CBZ_PAYLOAD VPwy9Yn5zVEaM81NKh95w4ICCdIvlGazk1iGD03dx5mIYvYSeD6lgDHgXyebQPsUdXTM9Ywm6/tPZCxTA+k9g+n9Pb97aFGNz/sJ
+# CBZ_PAYLOAD 029vs5iRRxoTt1xyRELYP83schn2e207IEn5I/QYci6UTrMZiEtRIzDsotpyyyYcGhYBzFLrQn6vtowIaHdknAkyYiKczmj6YGz0
+# CBZ_PAYLOAD ZEoTzdJznir9G1d8FLNbpoDDDeDIa5O/7HB8UBiaTtRmCfrpxHQomLsYWjFK6EajhI+7NGMessSBgGYuJl5rIWfZMco4SGA5rTY5
+# CBZ_PAYLOAD OiIttRB6ygCl22yWAQZl2iqxB+CUF3Ocr9DwdnTPr7bsl1y3qIuNA98Six6QgMy5np7zJ52ljPxFxu7b9ruqdpJUjnmMO5uyPzOe
+# CBZ_PAYLOAD Mud11q/xxo5otdtVTiENp+xKRt/C6wTHrHCi6ewbePTTWYWDdZ5nf2Y0Vl5rxMD2WctHprVpwIuK6BsmukV6mCrQ8kLoMlYcBw8F
+# CBZ_PAYLOAD 54Iopgfj0tQtOoadAlj88IObFIg6QdDtdGoiJYBgBOt8ygTx3N5UEI1PS81oHG+Hoy8t2E/S7dW6Y1gCM91+/mMsY/BGhvzN6yo5
+# CBZ_PAYLOAD ixXCgrA0lanX+igeBARBUsA3h0gZvc9VsS139EypjEH8AlRHtflXVcbHxKsMb5eBBOOFFKxlhVx2LJUMwS/CZc5pDQYGSEni3CUI
+# CBZ_PAYLOAD VXNKgUbBdBEPGuHT9cmQaYi1AIkPsRzR2Hos7S1Z554ZfJCMH1m6OqR/cXtz2b8+u78anJ7dD67XorXzj6ZrzfmY30sBaujUNZAa
+# CBZ_PAYLOAD x9jH9Vts/UR2yQ7Za6IyEQEIzWeQTkZe982BT/ZBCd293RpjARGV4l4XvvkGjMXO8d0RYNInN/0PZ/cng8vBbaNQG8eWJKq7Gev3
+# CBZ_PAYLOAD Tnm6arrOyQUTKSMMBkFCMZs5RyOqq9w48pUBEYuZhiBSnxTiHXTYWIbsvKUYPjkdfLq+HPRPYbFXN5dnd7DR/dtfz+rLxgUahwc8
+# CBZ_PAYLOAD ijwzMKAGNudgfLk4od1qn5Tlu4hW1nAOoGFea1iYqpOKzDKInBmYDCVjUOXUmg55YAsASSFHwJ4gBqqV1SZ0gbLZjA6ErWR4ecim
+# CBZ_PAYLOAD IsSpf+lv9/Zft2ocpEn27B41WfhyD41h1/xbaYOWim/ampIjySGQpAw3/WT0ZajpBB14eaeq+rSqUPCRsjGIN/oC4oKPYO0Nrs5y
+# CBZ_PAYLOAD uHGO+hIUaJELXtqwq0TYmkadNgzZ0VFhnO3cIowyrGWt8lDZGCZvVmgrSMTEeclWqzrWwLXYELtmCGEuvLXBRiJQVaq9PZ/82Pmx
+# CBZ_PAYLOAD TbbcVG08xsSL+u7gM4fMn2Fqrzy3tPYqUQVGQZZEkMKsIX9eq29H/wsFEB/VWEbmA5bwWXJxl6+o1cKtaH3f6T21Akz8qfYgi3NB
+# CBZ_PAYLOAD GxNh0tvfb9cnomk45Y92Uc1KrumhBE2jjjuwWAuFknZr6+xclhbaiP0kG8VcTXP/AHne6EsThA0A2w073eyYjv/XDmImJnoK6gKv
+# CBZ_PAYLOAD IUFFJTPjmrwD4dobNgIDLE6QK6capW34rS9GJkwYT4OrMBK/5OJ8Upa/pGI8WBsNQ/qV8tmKZvGpLszFVGfigADFv7DqCu0OsFmi
+# CBZ_PAYLOAD F8aQa14M3CWeeKxAv7IF5Bu5tBBV4OygZJaGDKV22bhXX03LdZBuJTlRkMGb08qKOmBOf+kYqvKA09UYPP4LGekQv9tk3zPmmyUf
+# CBZ_PAYLOAD +dCdWb06UsWYm0NQaak+mcKnTBf1ZsXQFG64ECwaiBj7xxhn/CpTSwZ2iWevWKsKqeu9YhGnABpUAICkhSsLQXVD08vqElUniPko
+# CBZ_PAYLOAD peniBNY5sWIKcPDIImZUocPfwGAlgMc8fLhG+mUFxKtn34ixxUtEcgTggrwLC0SLgtSVSDyz/NIIQEndKHZ24CzKNacx4JFA4MZ0
+# CBZ_PAYLOAD OcpMJQNyLw77DK4DYC+FTwSDqSCGy5mhnJtTf0QcXIJa3FwmiZWaShULtnChXOordJN/vwKlpyDh3ZTNMAhDGjYM8TssGM9DJ8sW
+# CBZ_PAYLOAD hIxeJNIUFhYOnXdFA0ABLMDslIGt+bHiKCooD8FtmNxuxmYj9L+u3DXEDq/B7vOR1FaDSmM9wwzjQT9JbLHIufOYNaRbhtq3dlbx
+# CBZ_PAYLOAD FPWZMl6a5FZK/ZEfcxFh4r7K1cK2hNMNS0iBF7BGlnDcxEKLYbJZVD9fuQ+CrWF+STOBjvhsPGYhnCfsANSM+xqgsz4HoBWpadXZ
+# CBZ_PAYLOAD rdVHjbNT3poNxqdcWYP5zYDAFU5t/IQUc5CadG6ZIn1n7Z885/VOGGoMdiXhqj8Vi0XgeybH2zwIQ5xlD4d25z1QLs9IgqFywwrz
+# CBZ_PAYLOAD xzkUUy2EpLQvIjjeeZ1LOOYta4ABi0EfLALxYqwlXlMh1VqQ5M+azdjQtaZ5XeXSK5dL0UVhqyI1IG5UA+oQkXyXUqE4nlkR0h5i
+# CBZ_PAYLOAD 3JTIVvtsLAmuB9dnqHcLDdg9DqBAnD6yHAcv6h+ZD83I0qz/htJqTbWf1ojnmDc4TyvFNWRJn7iemvylnBHUTjJy7ir/F+qUqySm
+# CBZ_PAYLOAD CxbV/V3OdU65/ig0j739+06ng4ZcxbnFak26SmbkQvWyuBqmjInhVM6VVz5/1yRYm/yV8skiWYSULAbRIPviChvIc42bycDKp9mN
+# CBZ_PAYLOAD p9Ncw+DG0SRXKwCowzHT4bS4IkDlQ9Joc6Df6zcHwcBy+iOwbrC+1lrNKM3EQFxRLuDIHTYhMPcU6GX+kY2XlOgWuUJW21PIJwZ2
+# CBZ_PAYLOAD 59HfoG62ldlJkvAnUG9AIIpDlwCjhgBFIKOAoM8VgfQqfIAjdURGixWWmG0ozCuJHJsfMVUa0pEJNVYYAoaxnIynKewF7jnhGOvy
+# CBZ_PAYLOAD xPqURxY0bF7K4WCOFlJ2q3W6tJjMpLdAbset0uVTnZlqbvmIlVM4aTEz6FR751ME5VdsFdnO5f7PEel10Obyf82xwCXsRvKX2Tcc
+# CBZ_PAYLOAD sU0J+GXjXOcHMcZhWXeDm6wq7p8ImT+5gre21tOMAJ0P3xSajIN6YQ1fM3MdSGZbvkkSk3mAIB8hcX8xIuBTVqaKGUu83d7lZjsu
+# CBZ_PAYLOAD WX4Lct4UUxxXFzIFozlVREB26Nx8ZC54AI9oc70OUXCoxNMyNItIzlv+qlDl/YaBngP0Fum2g2D5q47ur49Aeb5jY8+73GKemxkY
+# CBZ_PAYLOAD Z3oBB9im/a1cgXurOeLveWb4x1onWhoJJ6PA3G9s3oK8OB0jStzhekMVzN5nF5dEJ6Mv5p4IjrkxRK7B2GsGE8RGn7T2x2w/6nW7
+# CBZ_PAYLOAD 0f4o6oSvO4fjTm8cdkdvDnb3DnqHe7vhPhuHh3tYsLXXKf7yAsS390hFATNXhl+ul/mVmlYDHoww5YtnHkfBb2e3w4vBdTA8/fX+
+# CBZ_PAYLOAD 4vrOX6UYfry5GdzenZ3e948vhoHx9yun94L/8kwKQpp6iQoim91cMdBeqII5j/T0xgQr/6sGTBmfTLUb0TxvFYq58/ZrvmDZXraN
+# CBZ_PAYLOAD ZWvuXRomqVcd/269EKfruYSCmIlVnEx57sIjLieozxBIBWRPK8hrMJ/qGSqModtrquU1XihXLmHMbd1b4soZWIGDIPOWXAjdhtb8
+# CBZ_PAYLOAD XY76FbvZQFcXNBza5OD1oc3tur3DKrHdPHNBjaPshVTpChOSD0yUQe0RAbFgHxR8PthSyc31B2BAHzkk0HpKBaGuWrJtJC2OJ1V2
+# CBZ_PAYLOAD MBDLTjAGFLUATyljHsH/ONqmSs53hsARjjng1cYLM1/JAQfVZcC5JZJ4T718f+bWNHm7e/uHby5rZSObi5n3ELTRoZcv3+oD3Sc4
+# CBZ_PAYLOAD bvbUeH+wMPeX2Ltj1bZK8lSQfN9EglvzZLy+nXeHHKLTz4U4MA145loYIrdJjsr9ysnaFhYNiXznaTzumKeot8OmWFUFAnYV27pE
+# CBZ_PAYLOAD TWPS21t/yTIy766gDzZfAvvSif3hJc5RGNF9pz4/Jz0xeX7Qv/1wfH8IT+WWHqAhmkpyjS8pgefHG7S/SAJJc1ONoRSwR05OME1A
+# CBZ_PAYLOAD jPIKYezvc3MLEQB4fdLtdHxk2ZT8QzPorZCmnnE9f4V3cJJA9rAI40q17Kt8QDnNrNq+9Qg/103f2c/q9XrG+5mWs/yu/YFZ1qY8
+# CBZ_PAYLOAD 3SY/v823Q5hX3F7eIxRTMJp61IgE51YrGkxtX4wLYK5pQEfKo+DBR21M1A+rPLzdIDhoB2DSgzFsLNpa3hZCPMWSUnM5qbBgzB7N
+# CBZ_PAYLOAD OjCwmAAEVvVT3pabVhe2eLFsLoyp22nYdLMod+cO530zTdsny5bQJfpgnCXaCbKuUdu2Jf2aZHbJZBQDeKs8TFPYdPB/hj/vKjpd
+# CBZ_PAYLOAD i0K38M0oNL+XL3mZ5Ca6lfNBAjDBo4d9B/MTHtGOpZ4OwTtfQkKt+in7hcWRh3uPVUtlSLD7GBNuUBlV9jLXleNJ81xA8y/OZYuK
+# CBZ_PAYLOAD +ELdbm/P3ydb+72Of1C8ULdUQP7xahu/5GZoaoQC7wDk6LMtbyLqli9RVN7M6B2alzLgv+7rItKvZ1W12a/hmW8T/P0/UEsBAhQD
+# CBZ_PAYLOAD FAAAAAgAAAAhADM8uGShCAAA5xUAAAoAAAAAAAAAAAAAAIABAAAAAGFuYWx5emUucHlQSwECFAMUAAAACAAAACEAW4PLVOwFAADZ
+# CBZ_PAYLOAD DQAADwAAAAAAAAAAAAAAgAHJCAAAcnVuLWVtdWxhdG9yLnNoUEsBAhQDFAAAAAgAAAAhAOUGkI8rAwAA0gUAABMAAAAAAAAAAAAA
+# CBZ_PAYLOAD AIAB4g4AAHJ1bi1ob3N0ZWQtcGlsb3Quc2hQSwECFAMUAAAACAAAACEARqWsdu4NAABIKgAAFAAAAAAAAAAAAAAAgAE+EgAAeW9t
+# CBZ_PAYLOAD dS1jYnotYWZ0ZXIucGF0Y2hQSwECFAMUAAAACAAAACEAaz9/7EkOAAChKwAAFQAAAAAAAAAAAAAAgAFeIAAAeW9tdS1jYnotYmVm
+# CBZ_PAYLOAD b3JlLnBhdGNoUEsFBgAAAAAFAAUAOwEAANouAAAAAA==
