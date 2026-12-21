@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import coil.imageLoader
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -147,7 +149,19 @@ class SavedDownloadsReaderDeviceTest {
         }
         compose.onNodeWithText("Chapter 1").performClick()
         compose.waitUntil(15_000) { compose.runOnIdle { state.reader.pages.getOrNull(resumeAt) != null } }
-        compose.waitUntil(15_000) { readerPagePainted(CBZ_RESUME_COLOR) }
+        try {
+            compose.waitUntil(15_000) { readerPagePainted(CBZ_RESUME_COLOR) }
+        } catch (timeout: ComposeTimeoutException) {
+            capture("cbz-resume-timeout")
+            val details = compose.runOnIdle {
+                "error=${state.app.error} loading=${state.reader.loading} " +
+                    "chapterIndex=${state.reader.chapterIndex} " +
+                    "demand=${state.reader.hasDemandLoadedPages} " +
+                    "failed=${state.reader.demandFailedPages} " +
+                    "pageFile=${state.reader.pages.getOrNull(resumeAt)}"
+            }
+            throw AssertionError("Timed out waiting for CBZ resume page paint ($details)", timeout)
+        }
         compose.runOnIdle {
             assertTrue(state.reader.hasDemandLoadedPages)
             assertEquals(40, state.reader.pages.size)
@@ -310,6 +324,12 @@ class SavedDownloadsReaderDeviceTest {
     }
 
     private class Fixture(app: Context, root: File) {
+        init {
+            // Initialize Coil's process-wide singleton from the real App (ImageLoaderFactory)
+            // before any test overrides LocalContext with this ContextWrapper.
+            app.imageLoader
+        }
+
         val context: Context = object : ContextWrapper(app) {
             override fun getApplicationContext(): Context = this
             override fun getFilesDir(): File = root
