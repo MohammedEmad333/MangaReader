@@ -57,6 +57,65 @@ class DownloadedCbzTest {
         assertTrue(inspection.complete)
     }
 
+    @Test fun indexesWithoutWritesAndMaterializesOnlyTheRequestedPage() = withRoot { root ->
+        val chapter = File(root, "Chapter")
+        publishDownloadedCbz(chapter, stage(chapter))
+        val archive = File(chapter, DOWNLOAD_CBZ)
+        val saved = archive.readBytes()
+        val cache = File(root, "cache")
+        val index = DownloadedCbzIndex.open(archive, 2)
+        assertEquals(2, index.pageCount)
+        assertFalse(cache.exists())
+        val second = index.materializePage(1, cache)
+        assertArrayEquals(gif, second.readBytes())
+        assertEquals(listOf(second), cache.listFiles()!!.toList())
+        assertArrayEquals(saved, archive.readBytes())
+        assertThrows(DownloadedCbzException::class.java) { DownloadedCbzIndex.open(archive, 1) }
+    }
+
+    @Test fun firstPageOpensButCorruptLatePageFailsEvenWithOldCache() = withRoot { root ->
+        val chapter = File(root, "Chapter")
+        publishDownloadedCbz(chapter, stage(chapter))
+        val archive = File(chapter, DOWNLOAD_CBZ)
+        val cache = File(root, "cache")
+        val old = DownloadedCbzIndex.open(archive, 2)
+        val stale = old.materializePage(1, cache)
+        // Modify a stored GIF payload byte without updating its central-directory CRC.
+        RandomAccessFile(archive, "rw").use { file ->
+            val offset = archive.readBytes().toList().windowed(gif.size).indexOf(gif.toList())
+            assertTrue(offset > 0)
+            file.seek((offset + gif.lastIndex).toLong())
+            file.write(1)
+        }
+        val current = DownloadedCbzIndex.open(archive, 2)
+        assertArrayEquals(jpeg, current.materializePage(0, cache).readBytes())
+        assertThrows(DownloadedCbzException::class.java) { current.materializePage(1, cache) }
+        assertArrayEquals(gif, stale.readBytes())
+        assertFalse(inspectDownloadedCbz(archive, 2, verifyContent = true))
+        assertEquals(2, cache.listFiles()!!.size)
+    }
+
+    @Test fun cancelledOrReboundPageNeverPublishesAPartialFile() = withRoot { root ->
+        val chapter = File(root, "Chapter")
+        publishDownloadedCbz(chapter, stage(chapter))
+        val archive = File(chapter, DOWNLOAD_CBZ)
+        val cache = File(root, "cache")
+        val index = DownloadedCbzIndex.open(archive, 2)
+        assertThrows(CancellationException::class.java) {
+            index.materializePage(1, cache, beforePublish = { throw CancellationException("Viewport changed") })
+        }
+        assertTrue(cache.listFiles()!!.isEmpty())
+        assertTrue(archive.delete())
+        assertThrows(DownloadedCbzException::class.java) { index.materializePage(1, cache) }
+        assertTrue(cache.listFiles()!!.isEmpty())
+    }
+
+    @Test fun demandWindowKeepsVisiblePagesAheadOfPrefetchAndClampsResume() {
+        assertEquals(listOf(75, 73, 76, 77, 74), cbzPageWindow(150, 75, listOf(73, 75, 150)))
+        assertEquals(listOf(0, 1, 2), cbzPageWindow(40, -1, emptyList()))
+        assertEquals(listOf(39, 38), cbzPageWindow(40, 200, emptyList()))
+    }
+
     @Test fun cancelledOrFailedPublishKeepsResumablePagesAndNoCompletion() = withRoot { root ->
         val chapter = File(root, "Chapter")
         val pages = stage(chapter)

@@ -91,7 +91,7 @@ private fun archiveIsPlain(archive: File): Boolean = archive.isFile &&
     archive.canonicalFile.parentFile == archive.parentFile?.canonicalFile &&
     archive.canonicalFile.name == archive.name
 
-/** Index checks open only the central directory. Manual audit and reads check all bytes. */
+/** Index checks open only the central directory. Manual audit checks every payload. */
 internal fun inspectDownloadedCbz(
     archive: File,
     count: Int,
@@ -267,6 +267,98 @@ internal fun publishDownloadedCbz(directory: File, pages: List<File>, checkpoint
     }
 }
 
+private data class CbzPageIdentity(val name: String, val crc: Long, val size: Long)
+
+private fun ZipEntry.pageIdentity() = CbzPageIdentity(name, crc, size)
+
+/** An index only. Never retain an open archive or use cache bytes to validate a download. */
+internal class DownloadedCbzIndex private constructor(
+    private val archive: File,
+    private val archiveLength: Long,
+    private val modifiedAt: Long,
+    private val entries: List<CbzPageIdentity>,
+) {
+    val pageCount: Int get() = entries.size
+
+    private fun verifyArchive() {
+        if (!archiveIsPlain(archive) || archive.length() != archiveLength || archive.lastModified() != modifiedAt) {
+            damagedCbz()
+        }
+    }
+
+    fun materializePage(
+        index: Int,
+        destination: File,
+        checkpoint: () -> Unit = {},
+        beforePublish: () -> Unit = {},
+    ): File {
+        checkpoint()
+        verifyArchive()
+        return ZipFile(archive).use { zip ->
+            val expected = entries[index]
+            val current = zip.getEntry(expected.name) ?: damagedCbz()
+            if (zip.size() != pageCount || current.pageIdentity() != expected || current.isDirectory ||
+                current.method != ZipEntry.STORED || current.compressedSize != current.size
+            ) damagedCbz()
+            materializeCbzPage(zip, current, index, destination, checkpoint) {
+                verifyArchive()
+                beforePublish()
+            }
+        }
+    }
+
+    fun verifyAllPages(checkpoint: () -> Unit = {}) {
+        checkpoint()
+        verifyArchive()
+        ZipFile(archive).use { zip ->
+            val current = checkedEntries(zip, pageCount, archiveLength)
+            current.forEachIndexed { idx, page ->
+                if (page.pageIdentity() != entries[idx]) damagedCbz()
+                checkPage(zip, page, null, checkpoint)
+            }
+        }
+        verifyArchive()
+    }
+
+    companion object {
+        fun open(archive: File, count: Int): DownloadedCbzIndex {
+            if (!archiveIsPlain(archive)) damagedCbz()
+            val length = archive.length()
+            val modified = archive.lastModified()
+            return ZipFile(archive).use { zip ->
+                DownloadedCbzIndex(archive, length, modified,
+                    checkedEntries(zip, count, length).map { it.pageIdentity() }).also { it.verifyArchive() }
+            }
+        }
+    }
+}
+
+private fun materializeCbzPage(
+    zip: ZipFile,
+    entry: ZipEntry,
+    index: Int,
+    destination: File,
+    checkpoint: () -> Unit,
+    beforePublish: () -> Unit = {},
+): File {
+    checkpoint()
+    if (!destination.mkdirs() && !destination.isDirectory) {
+        throw DownloadedCbzException("Could not open the reader cache")
+    }
+    val out = File(destination, "$index-${entry.crc}-${entry.size}.${entry.name.substringAfterLast('.')}")
+    val temp = File.createTempFile("page-", ".tmp", destination)
+    try {
+        temp.outputStream().buffered().use { checkPage(zip, entry, it, checkpoint) }
+        checkpoint()
+        beforePublish()
+        checkpoint()
+        if (!temp.renameTo(out)) throw DownloadedCbzException("Could not save a CBZ page to the reader cache")
+        return out
+    } finally {
+        temp.delete()
+    }
+}
+
 internal fun readDownloadedCbzPages(
     archive: File,
     count: Int,
@@ -277,21 +369,8 @@ internal fun readDownloadedCbzPages(
     if (!archiveIsPlain(archive)) damagedCbz()
     return ZipFile(archive).use { zip ->
         val entries = checkedEntries(zip, count, archive.length())
-        if (!destination.mkdirs() && !destination.isDirectory) {
-            throw DownloadedCbzException("Could not open the reader cache")
-        }
         (if (firstPageOnly) entries.take(1) else entries).mapIndexed { index, entry ->
-            checkpoint()
-            val out = File(destination, "$index-${entry.crc}-${entry.size}.${entry.name.substringAfterLast('.')}")
-            val temp = File.createTempFile("page-", ".tmp", destination)
-            try {
-                temp.outputStream().buffered().use { checkPage(zip, entry, it, checkpoint) }
-                checkpoint()
-                if (!temp.renameTo(out)) throw DownloadedCbzException("Could not save a CBZ page to the reader cache")
-                out
-            } finally {
-                temp.delete()
-            }
+            materializeCbzPage(zip, entry, index, destination, checkpoint)
         }
     }
 }

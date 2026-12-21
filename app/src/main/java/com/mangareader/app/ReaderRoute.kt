@@ -16,6 +16,11 @@ import java.io.File
 internal fun ReaderRoute(
     pages: List<File?>,
     stillLoading: Boolean,
+    hasDemandLoadedPages: Boolean,
+    demandFailedPages: Set<Int>,
+    onDemandViewport: (List<Int>) -> Unit,
+    onDemandPage: (Int) -> Unit,
+    verifyDemandCompletion: suspend () -> Boolean,
     sourceId: String,
     series: Series?,
     chapter: Chapter,
@@ -40,13 +45,26 @@ internal fun ReaderRoute(
         // inspect them synchronously on Compose's UI/progress callback.
         // React to updated page slots as well as the end of streaming so a
         // successful retry can finally mark a previously incomplete chapter.
-        LaunchedEffect(observedPage, pages, stillLoading) {
-            if (shouldValidateReaderCompletion(observedPage, pages.size, stillLoading)) {
+        LaunchedEffect(observedPage, pages, stillLoading, hasDemandLoadedPages) {
+            if (!hasDemandLoadedPages && shouldValidateReaderCompletion(observedPage, pages.size, stillLoading)) {
                 val complete = withContext(Dispatchers.IO) {
                     isReaderChapterFullyLoadedAtEnd(observedPage, pages)
                 }
                 if (complete) ReadState.setRead(context, chapterKey, true)
             }
+        }
+
+        // A seek to the last saved CBZ page may leave skipped pages unmaterialized.
+        // Keep the existing full validation rule without writing those pages to disk.
+        val demandAtEnd = hasDemandLoadedPages && demandFailedPages.isEmpty() &&
+            observedPage == pages.lastIndex && pages.lastOrNull() != null
+        val demandAllMaterialized = demandAtEnd && pages.all { it != null }
+        LaunchedEffect(demandAtEnd, demandAllMaterialized) {
+            if (!demandAtEnd) return@LaunchedEffect
+            val complete = if (demandAllMaterialized) withContext(Dispatchers.IO) {
+                isReaderChapterFullyLoadedAtEnd(observedPage, pages)
+            } else verifyDemandCompletion()
+            if (complete) ReadState.setRead(context, chapterKey, true)
         }
 
         // Near the end of a fully streamed chapter, start on the next one so
@@ -67,6 +85,8 @@ internal fun ReaderRoute(
         ReaderScreen(
             pages = pages,
             stillLoading = stillLoading,
+            hasDemandLoadedPages = hasDemandLoadedPages,
+            demandFailedPages = demandFailedPages,
             initialPage = safeReaderPageIndex(savedPage(context, chapterKey), total),
             sourceId = sourceId,
             seriesId = series?.id.orEmpty(),
@@ -79,12 +99,16 @@ internal fun ReaderRoute(
             onPrev = { onOpenChapter(chapterIndex - 1) },
             onNext = { onOpenChapter(chapterIndex + 1) },
             onSelectChapter = onOpenChapter,
-            onVisiblePages = { visible -> ReaderPagePriority.updateVisible(chapterKey, visible) },
+            onVisiblePages = { visible ->
+                ReaderPagePriority.updateVisible(chapterKey, visible)
+                onDemandViewport(visible)
+            },
             onRetryPage = onRetryPage,
             onProgress = { page ->
                 if (!isValidReaderPageIndex(page, total)) return@ReaderScreen
                 observedPage = page
                 ReaderPagePriority.update(chapterKey, page)
+                onDemandPage(page)
                 if (!progressWriteGate.shouldPersist(page, total)) return@ReaderScreen
                 savePage(context, chapterKey, page)
                 if (!isIncognito(context)) {

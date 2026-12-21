@@ -45,6 +45,8 @@ internal fun ReaderLongStripPages(
     modifier: Modifier,
     pages: List<File?>,
     stillLoading: Boolean,
+    hasDemandLoadedPages: Boolean = false,
+    demandFailedPages: Set<Int> = emptySet(),
     chapters: List<Chapter>,
     chapterIndex: Int,
     chapterName: String,
@@ -148,7 +150,8 @@ internal fun ReaderLongStripPages(
             ReaderPage(
                 file = file.takeUnless { waitingForBounds },
                 index = index,
-                stillLoading = stillLoading || waitingForBounds,
+                stillLoading = stillLoading || waitingForBounds ||
+                    (hasDemandLoadedPages && file == null && index !in demandFailedPages),
                 colorFilter = colorFilter,
                 modifier = Modifier.fillMaxWidth().height(with(density) { slotHeight.toDp() }),
                 contentScale = ContentScale.Fit,
@@ -186,6 +189,8 @@ internal fun ReaderPagedPages(
     mode: ReaderMode,
     pages: List<File?>,
     stillLoading: Boolean,
+    hasDemandLoadedPages: Boolean = false,
+    demandFailedPages: Set<Int> = emptySet(),
     headRows: Int,
     chapters: List<Chapter>,
     chapterIndex: Int,
@@ -230,10 +235,13 @@ internal fun ReaderPagedPages(
 
             else -> {
                 if (!twoPageTablet) {
+                    val pageIndex = index - headRows
+                    val file = pages.getOrNull(pageIndex)
                     ReaderPage(
-                        file = pages.getOrNull(index - headRows),
-                        index = index - headRows,
-                        stillLoading = stillLoading,
+                        file = file,
+                        index = pageIndex,
+                        stillLoading = stillLoading ||
+                            (hasDemandLoadedPages && file == null && pageIndex !in demandFailedPages),
                         colorFilter = colorFilter,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Fit,
@@ -257,7 +265,8 @@ internal fun ReaderPagedPages(
                                     ReaderPage(
                                         file = pages[pageIndex],
                                         index = pageIndex,
-                                        stillLoading = stillLoading,
+                                        stillLoading = stillLoading ||
+                                            (hasDemandLoadedPages && pages[pageIndex] == null && pageIndex !in demandFailedPages),
                                         colorFilter = colorFilter,
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
                                         contentScale = ContentScale.Fit,

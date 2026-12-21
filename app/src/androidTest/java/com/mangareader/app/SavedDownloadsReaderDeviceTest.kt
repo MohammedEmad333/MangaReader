@@ -7,9 +7,12 @@ import android.graphics.Color
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -20,6 +23,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import coil.imageLoader
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -116,6 +120,66 @@ class SavedDownloadsReaderDeviceTest {
             release.countDown()
             scan.join(5_000)
         }
+    }
+
+    @Test fun savedCbzResumesAndOnlyMaterializesPagesNearTheViewport() = withFixture { fixture ->
+        val resumeAt = 20
+        fixture.writeCbzChapter(pageCount = 40, distinctPage = resumeAt)
+        val key = chapterKeyOf(fixture.entry.sourceId, Chapter(fixture.goodId, "Chapter 1"))
+        savePage(fixture.context, key, resumeAt)
+        val state = YomuStateBundle(StartupUiSnapshot(
+            configs = emptyList(), history = emptyList(), searchPinnedOnly = false,
+            searchHasResultsOnly = false, searchMediaFilter = "", recentSearches = emptyList(),
+            libraryCategory = null, releaseNotes = emptyList(),
+        ))
+        compose.setContent {
+            MaterialTheme(colorScheme = yomuColorScheme(), typography = YomuTypography, shapes = YomuShapes) {
+                val scope = rememberCoroutineScope()
+                val actions = remember(scope) { AppActionController(fixture.context, scope, state) }
+                val ui = rememberRootUiBindings(fixture.context, null, emptyList())
+                val root = RootRouteContext(fixture.context, scope, state, actions, ui)
+                LaunchedEffect(actions) { actions.openFromDownloads(fixture.entry) }
+                // The session and ReaderRoute must share the fixture's saved-progress prefs.
+                CompositionLocalProvider(LocalContext provides fixture.context) {
+                    if (RootTransientRoute(root) == TransientRouteResult.NONE && state.series.active != null) {
+                        RootSeriesRoute(root)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Chapter 1").performClick()
+        compose.waitUntil(15_000) { compose.runOnIdle { state.reader.pages.getOrNull(resumeAt) != null } }
+        try {
+            compose.waitUntil(15_000) { readerPagePainted(CBZ_RESUME_COLOR) }
+        } catch (timeout: ComposeTimeoutException) {
+            capture("cbz-resume-timeout")
+            val details = compose.runOnIdle {
+                "error=${state.app.error} loading=${state.reader.loading} " +
+                    "chapterIndex=${state.reader.chapterIndex} " +
+                    "demand=${state.reader.hasDemandLoadedPages} " +
+                    "failed=${state.reader.demandFailedPages} " +
+                    "pageFile=${state.reader.pages.getOrNull(resumeAt)}"
+            }
+            throw AssertionError("Timed out waiting for CBZ resume page paint ($details)", timeout)
+        }
+        compose.runOnIdle {
+            assertTrue(state.reader.hasDemandLoadedPages)
+            assertEquals(40, state.reader.pages.size)
+            assertNull(state.reader.pages.first())
+            assertNull(state.reader.pages.last())
+            state.reader.requestCurrentPage(34)
+        }
+        compose.waitUntil(10_000) { compose.runOnIdle { state.reader.pages.getOrNull(34) != null } }
+        compose.runOnIdle {
+            assertNull(state.reader.pages[10])
+            assertNull(state.reader.pages[28])
+            assertNull(state.reader.pages[39])
+            val cache = requireNotNull(state.reader.pages[resumeAt]?.parentFile)
+            assertTrue("Page zero must not be extracted to disk", requireNotNull(cache.list()).none { it.startsWith("0-") })
+            assertTrue(state.reader.pages.count { it != null } < 15)
+            assertNull(state.app.error)
+        }
+        capture("cbz-resume-demand")
     }
 
     @Test fun rejectsChangedStorageAmbiguousOwnerAndDistinctCopies() = withFixture { fixture ->
@@ -232,12 +296,12 @@ class SavedDownloadsReaderDeviceTest {
         }
     }
 
-    private fun readerPagePainted(): Boolean {
+    private fun readerPagePainted(color: Int = PAGE_COLOR): Boolean {
         val pixels = instrumentation.uiAutomation.takeScreenshot() ?: return false
         return try {
             val sampleXs = (2..8).map { it * pixels.width / 10 }
             val sampleYs = (3..7).map { it * pixels.height / 10 }
-            sampleXs.sumOf { x -> sampleYs.count { y -> pixels.getPixel(x, y) == PAGE_COLOR } } >= 8
+            sampleXs.sumOf { x -> sampleYs.count { y -> pixels.getPixel(x, y) == color } } >= 8
         } finally {
             pixels.recycle()
         }
@@ -260,6 +324,12 @@ class SavedDownloadsReaderDeviceTest {
     }
 
     private class Fixture(app: Context, root: File) {
+        init {
+            // Initialize Coil's process-wide singleton from the real App (ImageLoaderFactory)
+            // before any test overrides LocalContext with this ContextWrapper.
+            app.imageLoader
+        }
+
         val context: Context = object : ContextWrapper(app) {
             override fun getApplicationContext(): Context = this
             override fun getFilesDir(): File = root
@@ -284,25 +354,33 @@ class SavedDownloadsReaderDeviceTest {
             File(root, "download_paths.json").writeText(JSONObject().put("chapters", JSONObject()
                 .put(goodId, goodPath).put(missingId, "Source/Series/Missing").put(damagedId, damagedPath)).toString())
             goodPage = chapterDirectory(goodPath, goodId).resolve("0000.png")
-            val bitmap = Bitmap.createBitmap(120, 170, Bitmap.Config.ARGB_8888)
-            try {
-                bitmap.eraseColor(PAGE_COLOR)
-                goodPage.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            } finally {
-                bitmap.recycle()
-            }
+            writePage(goodPage, PAGE_COLOR)
             damagedFolder = chapterDirectory(damagedPath, damagedId)
             damagedFolder.resolve("0000.png").writeText("<html>invalid</html>")
         }
 
-        fun writeCbzChapter() {
+        private fun writePage(file: File, color: Int) {
+            val bitmap = Bitmap.createBitmap(120, 170, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(color)
+                file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        fun writeCbzChapter(pageCount: Int = 1, distinctPage: Int? = null) {
             val folder = requireNotNull(goodPage.parentFile)
             val data = goodPage.readBytes()
             assertTrue(goodPage.delete())
             assertTrue(File(folder, DOWNLOAD_COMPLETE_MARKER).delete())
-            val stage = requireNotNull(prepareCbzStaging(folder, goodId, 1, preferCbz = true))
-            val staged = File(stage, "0000").apply { writeBytes(data) }
-            publishDownloadedCbz(folder, listOf(staged))
+            val stage = requireNotNull(prepareCbzStaging(folder, goodId, pageCount, preferCbz = true))
+            val staged = List(pageCount) { page ->
+                File(stage, page.toString().padStart(4, '0')).also { file ->
+                    if (page == distinctPage) writePage(file, CBZ_RESUME_COLOR) else file.writeBytes(data)
+                }
+            }
+            publishDownloadedCbz(folder, staged)
         }
 
         fun writeIndex(extraOwner: Boolean) {
@@ -324,5 +402,8 @@ class SavedDownloadsReaderDeviceTest {
             }
     }
 
-    private companion object { val PAGE_COLOR = Color.rgb(28, 143, 116) }
+    private companion object {
+        val PAGE_COLOR = Color.rgb(28, 143, 116)
+        val CBZ_RESUME_COLOR = Color.rgb(197, 51, 143)
+    }
 }
