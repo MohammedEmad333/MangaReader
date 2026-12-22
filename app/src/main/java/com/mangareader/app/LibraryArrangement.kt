@@ -1,6 +1,7 @@
 package com.mangareader.app
 
 import android.content.Context
+import org.json.JSONObject
 import java.text.Normalizer
 import java.util.Locale
 
@@ -125,34 +126,64 @@ internal fun buildLibraryGroups(
         }
 
         else -> {
-            // One pass over the assignment map for every category. Previously
-            // seriesIn() scanned the whole map once per category, multiplying
-            // the work by however many tabs the user had created.
-            val byCategory = Categories.seriesByCategory(context)
-            val assigned = byCategory.values
-                .asSequence()
-                .flatten()
-                .toHashSet()
-
+            val byCategory = Categories.libraryEntriesByCategory(context, entries, categories)
             categories.map { category ->
-                val ids = byCategory[category.id].orEmpty()
-                val base = if (category.id == Categories.DEFAULT_ID) {
-                    entries.filter {
-                        it.seriesId !in assigned ||
-                            it.seriesId in ids
-                    }
-                } else {
-                    entries.filter { it.seriesId in ids }
-                }
-
                 LibraryGroupView(
                     key = category.id,
                     label = category.name,
-                    items = arrangeLibraryEntries(base, spec, searchQuery),
+                    items = arrangeLibraryEntries(
+                        byCategory[category.id].orEmpty(), spec, searchQuery,
+                    ),
                 )
             }
         }
     }
+}
+
+private class LibraryCategoryBucket {
+    val entries = ArrayList<LibraryEntry>()
+    private var lastEntryIndex = -1
+
+    fun add(entry: LibraryEntry, index: Int) {
+        // Imported assignments can repeat the same category ID. Count a row
+        // once per category without a set allocation for every series.
+        if (lastEntryIndex == index) return
+        entries.add(entry)
+        lastEntryIndex = index
+    }
+}
+
+/** Fan each row out to its assigned categories without scanning the list per tab. */
+internal fun groupLibraryCategoryEntries(
+    entries: List<LibraryEntry>,
+    categories: List<Category>,
+    assignments: JSONObject,
+): Map<String, List<LibraryEntry>> {
+    if (categories.isEmpty()) return emptyMap()
+    // A fresh Library has no category assignments; it needs no per-row lookup.
+    if (assignments.length() == 0) {
+        return categories.associate { category ->
+            category.id to if (category.id == Categories.DEFAULT_ID) entries else emptyList()
+        }
+    }
+    val buckets = categories.associate { it.id to LibraryCategoryBucket() }
+    val default = buckets[Categories.DEFAULT_ID]
+    entries.forEachIndexed { index, entry ->
+        val ids = assignments.optJSONArray(entry.seriesId)
+        var assigned = false
+        if (ids != null) {
+            for (i in 0 until ids.length()) {
+                val id = ids.optString(i)
+                if (id.isBlank()) continue
+                // Even a category not shown here still keeps a series out of
+                // Default, just as it did before the one-pass grouping.
+                assigned = true
+                buckets[id]?.add(entry, index)
+            }
+        }
+        if (!assigned) default?.add(entry, index)
+    }
+    return buckets.mapValues { (_, bucket) -> bucket.entries }
 }
 
 /** Match each query word independently so order and extra whitespace do not matter. */
