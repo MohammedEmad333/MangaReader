@@ -192,8 +192,14 @@ fun <T> decodeFromJsonResponse(
  * name — behaves exactly as before. It exists so [awaitSuccess] can say *why* a
  * 403 happened when the response identifies itself as a bot block, rather than
  * leaving the app to report a bare status code it can't act on.
+ *
+ * [JvmOverloads] is what makes `HttpException(code)` real for extensions. A
+ * Kotlin default argument only exists for code compiled against this source;
+ * extension APKs are compiled against the one-argument constructor and call it
+ * by signature. Without it they fail with NoSuchMethodError, and when that
+ * happens in a coroutine the extension launched itself, it closes the app.
  */
-class HttpException(
+class HttpException @JvmOverloads constructor(
     val code: Int,
     message: String = "HTTP error $code"
 ) : IllegalStateException(message)
