@@ -149,4 +149,60 @@ class ChallengeWebViewDeviceTest {
         assertTrue("remote http navigation must be overridden", downgrade)
         assertTrue("nothing may have been loaded, got $loadedUrl", loadedUrl == null || loadedUrl == "about:blank")
     }
+
+    /** Serves one plain page on loopback, the only place http:// is allowed. */
+    private fun withLocalPage(block: (String) -> Unit) {
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val worker = Thread {
+            while (!server.isClosed) {
+                runCatching {
+                    server.accept().use { socket ->
+                        val reader = socket.getInputStream().bufferedReader()
+                        while (!reader.readLine().isNullOrEmpty()) Unit
+                        val body = "<html><title>Series</title><body>Chapters</body></html>"
+                        socket.getOutputStream().write(
+                            ("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${body.length}\r\n" +
+                                "Connection: close\r\n\r\n$body").toByteArray(),
+                        )
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        try {
+            block("http://127.0.0.1:${server.localPort}/series/1")
+        } finally {
+            server.close()
+            worker.join(2_000)
+        }
+    }
+
+    @Test fun pageThatYomuStillCannotLoadStaysOpenInsteadOfReturning() = withLocalPage { page ->
+        var solved = false
+        var checks = 0
+        rule.setContent {
+            ChallengeWebViewScreen(
+                url = page, onSolved = { solved = true }, onBack = {},
+                checkSession = { _, _ -> checks++; BrowserSessionResult.STILL_BLOCKED },
+            )
+        }
+        rule.waitUntil(timeoutMillis = 20_000) {
+            rule.onAllNodesWithText("still blocks Yomu", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        Thread.sleep(1_500)
+        rule.waitForIdle()
+        assertTrue(!solved)
+        assertEquals("a rejected session must not be checked in a loop", 1, checks)
+        assertEquals(1, findWebViews().size)
+    }
+
+    @Test fun usableSessionStillReturnsAutomatically() = withLocalPage { page ->
+        var solved = false
+        rule.setContent {
+            ChallengeWebViewScreen(
+                url = page, onSolved = { solved = true }, onBack = {},
+                checkSession = { _, _ -> BrowserSessionResult.USABLE },
+            )
+        }
+        rule.waitUntil(timeoutMillis = 20_000) { solved }
+    }
 }

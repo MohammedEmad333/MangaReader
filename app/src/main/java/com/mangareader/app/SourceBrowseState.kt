@@ -25,6 +25,26 @@ internal data class SourceHealthDiagnostics(
     val lastAttemptAt: Long?,
 )
 
+/** Shown when a catalogue page loads but no titles could be read from it. */
+internal const val EMPTY_BROWSE_RESULT = "The source responded, but no titles were found."
+
+/**
+ * An empty Popular or Latest page usually means the site changed or its parser
+ * broke. An empty search, filter or local folder is an ordinary result.
+ */
+internal fun isUnexpectedEmptyBrowse(
+    resultCount: Int,
+    query: String,
+    mode: BrowseMode,
+    isLocalSource: Boolean,
+): Boolean = resultCount == 0 && query.isBlank() && mode != BrowseMode.FILTER && !isLocalSource
+
+internal fun browseHealthTitle(health: SourceBrowseHealth): String = when (health.lastError) {
+    null -> "Last browse: successful"
+    EMPTY_BROWSE_RESULT -> "Last browse: no titles found"
+    else -> "Last browse failed"
+}
+
 internal fun sourceHealthDiagnostics(health: SourceBrowseHealth?): SourceHealthDiagnostics {
     if (health == null) return SourceHealthDiagnostics(0L, null, "Not checked", null)
     val total = health.successes.toLong() + health.failures.toLong()
@@ -157,7 +177,11 @@ internal suspend fun SourceBrowseState.loadFirstPage(
         if (generation != listingGeneration) return null
         series = result.series
         hasNext = result.hasNext
-        recordSuccess(context, source.id)
+        if (isUnexpectedEmptyBrowse(result.series.size, query, mode, source is LocalSource)) {
+            recordFailure(context, source.id, EMPTY_BROWSE_RESULT)
+        } else {
+            recordSuccess(context, source.id)
+        }
         null
     } catch (cancelled: CancellationException) {
         throw cancelled

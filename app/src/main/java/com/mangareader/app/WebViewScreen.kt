@@ -123,7 +123,8 @@ private class ChallengeWebViewHolder {
 internal fun ChallengeWebViewScreen(
     url: String,
     onSolved: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    checkSession: suspend (url: String, userAgent: String?) -> BrowserSessionResult = ::checkBrowserSession,
 ) {
     val context = LocalContext.current
     val expectedHost = remember(url) { hostOf(url) }
@@ -139,6 +140,11 @@ internal fun ChallengeWebViewScreen(
     var currentPageUrl by remember(url) { mutableStateOf<String?>(null) }
     var blockedNavigation by remember(url) { mutableStateOf<String?>(null) }
     var loadFailure by remember(url) { mutableStateOf<String?>(null) }
+    // Yomu's own request was still challenged with this browser session. The
+    // WebView then stays open, because it is the only place the site works.
+    var sessionRejected by remember(url) { mutableStateOf(false) }
+    var checkingSession by remember(url) { mutableStateOf(false) }
+    var sessionCheck by remember(url) { mutableIntStateOf(0) }
 
     // The renderer is a separate process and can die under us. Its WebView is
     // then unusable; the screen says so and offers a fresh one.
@@ -289,20 +295,40 @@ internal fun ChallengeWebViewScreen(
     // serve the complete manga page to WebView without issuing cf_clearance.
     // Either way the session is only synced while the page on screen is the
     // source's own host.
-    LaunchedEffect(url, holder.generation) {
+    LaunchedEffect(url, holder.generation, sessionCheck) {
+        // After a rejection, only a clearance cookie that was not there before
+        // is new evidence. Reload page restarts this effect.
+        var rejectedWithClearance: Boolean? = null
         while (true) {
             if (!rendererDied && holder.view != null) {
                 clearancePresent = hasClearanceCookie(url)
                 val onSourceHost = ChallengeNavigationPolicy.maySyncSession(expectedHost, currentPageUrl)
-                if (onSourceHost && (clearancePresent || browserPageReady)) break
+                val worthChecking = rejectedWithClearance == null ||
+                    (clearancePresent && rejectedWithClearance == false)
+                if (onSourceHost && worthChecking && (clearancePresent || browserPageReady)) {
+                    runCatching { CookieManager.getInstance().flush() }
+                    // Record the UA first: the network client applies a recorded
+                    // UA over the request's own, so an old one would be checked.
+                    nativeUserAgent?.let { ua ->
+                        runCatching { ClearanceUserAgents.set(context, expectedHost, ua) }
+                    }
+                    val checkedWithClearance = clearancePresent
+                    checkingSession = true
+                    val result = try {
+                        checkSession(url, nativeUserAgent)
+                    } finally {
+                        checkingSession = false
+                    }
+                    if (result != BrowserSessionResult.STILL_BLOCKED) break
+                    runCatching { ClearanceUserAgents.remove(context, expectedHost) }
+                    rejectedWithClearance = checkedWithClearance
+                    sessionRejected = true
+                }
             }
             delay(POLL_MS)
         }
 
-        runCatching { CookieManager.getInstance().flush() }
-        nativeUserAgent?.let { ua ->
-            runCatching { ClearanceUserAgents.set(context, expectedHost, ua) }
-        }
+        sessionRejected = false
         // The hidden OkHttp attempt may have recorded a 60-second host cooldown
         // before the user opened this visible WebView. Clear it, otherwise the
         // immediate retry is rejected without making a network request.
@@ -350,14 +376,17 @@ internal fun ChallengeWebViewScreen(
                             rendererDied = false
                             progress = 0
                             holder.recreate()
-                        } else if (!clearancePresent && !browserPageReady) {
+                        } else if (sessionRejected || (!clearancePresent && !browserPageReady)) {
+                            sessionRejected = false
+                            browserPageReady = false
+                            sessionCheck++
                             mainFrameHttpStatusCode = 0
                             blockedNavigation = null
                             loadFailure = null
                             holder.view?.reload()
                         }
                     },
-                    enabled = rendererDied || (!clearancePresent && !browserPageReady),
+                    enabled = rendererDied || sessionRejected || (!clearancePresent && !browserPageReady),
                 ) { Text("Reload page") }
             }
         )
@@ -373,9 +402,12 @@ internal fun ChallengeWebViewScreen(
             text = when {
                 rendererDied -> "The browser view stopped unexpectedly. Tap Reload page to try again."
                 solved -> "Browser session synced — returning to Yomu…"
-                clearancePresent -> "Cloudflare clearance received. Returning automatically."
                 blockedNavigation != null -> blockedNavigation.orEmpty()
                 loadFailure != null -> "The page could not be loaded ($loadFailure). Check your connection, then tap Reload page."
+                checkingSession -> "The page loaded. Checking that Yomu can use this session…"
+                sessionRejected -> "This page works here, but Cloudflare still blocks Yomu from loading it. " +
+                    "You can keep reading in this browser view, or go back and try another source."
+                clearancePresent -> "Cloudflare clearance received. Returning automatically."
                 browserPageReady -> "The series page loaded successfully. Syncing its cookies and browser identity with Yomu..."
                 shownHost != expectedHost.lowercase() &&
                     !isSameHostOrSubdomain(expectedHost, shownHost) ->
@@ -385,7 +417,8 @@ internal fun ChallengeWebViewScreen(
             },
             style = MaterialTheme.typography.bodySmall,
             color = when {
-                rendererDied || blockedNavigation != null || loadFailure != null -> MaterialTheme.colorScheme.error
+                rendererDied || blockedNavigation != null || loadFailure != null ||
+                    (sessionRejected && !checkingSession) -> MaterialTheme.colorScheme.error
                 solved || clearancePresent || browserPageReady -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
