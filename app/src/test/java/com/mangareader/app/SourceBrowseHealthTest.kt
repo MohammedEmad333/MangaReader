@@ -57,4 +57,21 @@ class SourceBrowseHealthTest {
         assertEquals("Last request failed", summary.currentStatus)
         assertEquals(200L, summary.lastAttemptAt)
     }
+
+    @Test
+    fun onlyAnEmptyCataloguePageCountsAsAProblem() {
+        assertTrue(isUnexpectedEmptyBrowse(0, "", BrowseMode.POPULAR, isLocalSource = false))
+        assertTrue(isUnexpectedEmptyBrowse(0, "", BrowseMode.LATEST, isLocalSource = false))
+        assertEquals(false, isUnexpectedEmptyBrowse(20, "", BrowseMode.POPULAR, isLocalSource = false))
+        assertEquals(false, isUnexpectedEmptyBrowse(0, "no match", BrowseMode.POPULAR, isLocalSource = false))
+        assertEquals(false, isUnexpectedEmptyBrowse(0, "", BrowseMode.FILTER, isLocalSource = false))
+        assertEquals(false, isUnexpectedEmptyBrowse(0, "", BrowseMode.POPULAR, isLocalSource = true))
+    }
+
+    @Test
+    fun healthTitleSeparatesEmptyResultsFromFailures() {
+        assertEquals("Last browse: successful", browseHealthTitle(SourceBrowseHealth(lastSuccessAt = 1L)))
+        assertEquals("Last browse: no titles found", browseHealthTitle(SourceBrowseHealth(lastError = EMPTY_BROWSE_RESULT)))
+        assertEquals("Last browse failed", browseHealthTitle(SourceBrowseHealth(lastError = "Timeout")))
+    }
 }

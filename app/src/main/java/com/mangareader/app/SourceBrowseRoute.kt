@@ -78,11 +78,7 @@ internal fun SourceBrowseRoute(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = if (loading) "Checking source…" else if (health.lastError == null) {
-                                "Last browse: successful"
-                            } else {
-                                "Last browse failed"
-                            },
+                            text = if (loading) "Checking source…" else browseHealthTitle(health),
                             style = MaterialTheme.typography.titleSmall,
                             color = if (health.lastError != null && !loading) {
                                 MaterialTheme.colorScheme.error
