@@ -98,6 +98,7 @@ class AniyomiSourceAdapter(
             fetchDetails = true,
             fetchEpisodes = false,
         ).anime
+        fillMissingAnimeIdentity(full, anime)
         val enriched = toSeries(full)
         series.copy(
             title = enriched.title.ifBlank { series.title },
@@ -236,11 +237,25 @@ class AniyomiSourceAdapter(
         return resolved
     }
 
-    private companion object {
-        const val HOSTER_LIST_TIMEOUT_MS = 4_000L
-        const val HOSTER_TIMEOUT_MS = 4_000L
-        const val EPISODE_FALLBACK_TIMEOUT_MS = 4_000L
-        const val STREAM_CACHE_TTL_MS = 2 * 60_000L
+    internal companion object {
+        /**
+         * Details parsers often return an [SAnime] with only the fields found on
+         * the page. `url` and `title` are lateinit there, so reading either one
+         * throws. Keep the identity of the entry the details were requested for.
+         */
+        fun fillMissingAnimeIdentity(details: SAnime, requested: SAnime) {
+            if (runCatching { details.url }.getOrDefault("").isBlank()) {
+                runCatching { requested.url }.getOrNull()?.let { details.url = it }
+            }
+            if (runCatching { details.title }.getOrDefault("").isBlank()) {
+                runCatching { requested.title }.getOrNull()?.let { details.title = it }
+            }
+        }
+
+        private const val HOSTER_LIST_TIMEOUT_MS = 4_000L
+        private const val HOSTER_TIMEOUT_MS = 4_000L
+        private const val EPISODE_FALLBACK_TIMEOUT_MS = 4_000L
+        private const val STREAM_CACHE_TTL_MS = 2 * 60_000L
     }
 
     override fun seriesUrl(series: Series): String? {

@@ -139,9 +139,15 @@ internal fun DownloadSettings(onOpenDownloadQueue: () -> Unit) {
             )
         }
         PrefNote(
-            "Downloads live in the app's own storage, so only this button and " +
-                "uninstalling reclaim them — the system won't evict them the way " +
-                "it evicts the reading cache."
+            if (StorageLocation.chosen(context) == null) {
+                "Downloads live in the app's own storage, so only this button and " +
+                    "uninstalling reclaim them — the system won't evict them the way " +
+                    "it evicts the reading cache."
+            } else {
+                "Downloads are saved in the folder you chose under Data and storage. " +
+                    "They stay there if you uninstall Yomu, and the system won't clear " +
+                    "them the way it clears the reading cache."
+            }
         )
     }
 
