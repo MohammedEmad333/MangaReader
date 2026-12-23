@@ -91,7 +91,7 @@ internal fun PrivacySettings() {
             PrefSwitchRow(
                 title = SettingsSearchTarget.INCOGNITO.label,
                 checked = incognito,
-                summary = "Pause reading-history logging"
+                summary = "Pause history. Your page and read marks are still saved."
             ) {
                 incognito = it
                 prefs(context).edit().putBoolean("incognito", it).apply()

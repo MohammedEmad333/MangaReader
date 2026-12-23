@@ -130,6 +130,7 @@ internal fun deleteVerifiedSavedChapters(
                 }
                 if (!expected.directory.delete()) throw IOException("A saved chapter folder could not be removed")
                 removed += id
+                removeEmptySeriesFolder(expected.directory)
             }
             result = SavedChapterDeleteResult(removed.toSet())
         } catch (_: IOException) {
@@ -151,6 +152,24 @@ internal fun deleteVerifiedSavedChapters(
         }
     }
     return result
+}
+
+/**
+ * Remove the series folder once its last chapter is gone. Only the readable
+ * `downloads/<source>/<series>/<chapter>` layout has one, so the depth is checked
+ * and shared folders are never candidates. [File.delete] refuses a folder that
+ * still holds anything, and a leftover empty folder is not a failed deletion.
+ */
+internal fun removeEmptySeriesFolder(chapterDirectory: File): Boolean {
+    val series = chapterDirectory.parentFile ?: return false
+    if (series.parentFile?.parentFile?.name != StorageLocation.DOWNLOADS) return false
+    return try {
+        series.canonicalFile == series.absoluteFile && series.isDirectory && series.delete()
+    } catch (_: IOException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
 }
 
 private fun deletionStopped(removed: Int): String = when (removed) {

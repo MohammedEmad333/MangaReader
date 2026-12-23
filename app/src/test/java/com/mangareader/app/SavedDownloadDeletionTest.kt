@@ -50,6 +50,36 @@ class SavedDownloadDeletionTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun onlyAnEmptySeriesFolderIsRemovedWithItsLastChapter() {
+        val base = Files.createTempDirectory("saved-delete-series").toFile().canonicalFile
+        try {
+            val downloads = File(base, StorageLocation.DOWNLOADS)
+            val series = File(downloads, "Source/Series").apply { mkdirs() }
+            val other = File(series, "Chapter 2").apply { mkdir() }
+            assertFalse(removeEmptySeriesFolder(File(series, "Chapter 1")))
+            assertTrue(series.isDirectory)
+            assertTrue(other.delete())
+            val note = File(series, "notes.txt").apply { writeText("Keep me") }
+            assertFalse(removeEmptySeriesFolder(File(series, "Chapter 1")))
+            assertEquals("Keep me", note.readText())
+            assertTrue(note.delete())
+            assertTrue(removeEmptySeriesFolder(File(series, "Chapter 1")))
+            assertFalse(series.exists())
+            assertTrue(File(downloads, "Source").isDirectory)
+
+            // The older flat layout keeps chapters directly in the shared folder.
+            assertTrue(File(downloads, "Source").delete())
+            assertFalse(removeEmptySeriesFolder(File(downloads, "hashed-chapter")))
+            assertTrue(downloads.isDirectory)
+
+            val target = File(base, "elsewhere").apply { mkdir() }
+            File(downloads, "Source").mkdir()
+            Files.createSymbolicLink(series.toPath(), target.toPath())
+            assertFalse(removeEmptySeriesFolder(File(series, "Chapter 1")))
+            assertTrue(target.isDirectory)
+        } finally { base.deleteRecursively() }
+    }
+
     @Test fun progressAndInfoLabelsDistinguishUnreadMissingAndKnownValues() {
         assertEquals("Unread", savedChapterProgressLabel(read = false, savedPage = 0, pageCount = 12))
         assertEquals("Read", savedChapterProgressLabel(read = true, savedPage = 3, pageCount = 12))

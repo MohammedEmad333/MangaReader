@@ -65,7 +65,7 @@ internal fun MoreTab(
         MoreCard(
             icon = Icons.Filled.Visibility,
             title = "Incognito mode",
-            subtitle = "Pause reading-history logging",
+            subtitle = "Pause history. Your page and read marks are still saved.",
             trailing = {
                 Switch(
                     checked = incognito,
