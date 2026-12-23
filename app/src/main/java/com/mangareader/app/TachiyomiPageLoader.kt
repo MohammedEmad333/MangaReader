@@ -13,6 +13,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -154,7 +155,7 @@ internal class TachiyomiPageLoader(
             ).take(PAGE_CONCURRENCY)
             if (chunk.isEmpty()) break
             started.addAll(chunk)
-            chunk.map { index ->
+            val downloads = chunk.map { index ->
                 async {
                     val outcome = try {
                         Result.success(downloadPage(recovery, index, dir, hostFailures))
@@ -166,19 +167,39 @@ internal class TachiyomiPageLoader(
                     outcome.exceptionOrNull()?.let {
                         firstError.compareAndSet(null, it)
                     }
-                    Triple(index, outcome.getOrNull(), outcome.exceptionOrNull())
+                    index to outcome.getOrNull()
                 }
-            }.awaitAll().let { results ->
-                results.forEach { (index, file, _) -> done[index] = file }
-                attempted += results.size
-                failedSoFar += results.count { (_, file, _) -> file == null }
-
-                results.mapNotNull { (index, file, _) ->
-                    if (file != null) hostOf(recovery[index].imageUrl) else null
-                }.toSet().forEach { hostFailures.remove(it) }
             }
 
-            onUpdate(done.toList())
+            // The first slot in the opening batch is the initial or resume page.
+            // Publish it once it is on disk if its partner is still fetching.
+            // Keep callbacks on this coroutine so snapshots cannot race each other.
+            val shownEarly = if (!persist && batch == 0 && downloads.size == 2) {
+                val priority = select<Pair<Int, File?>?> {
+                    downloads[0].onAwait { it }
+                    downloads[1].onAwait { null }
+                }
+                if (priority != null && priority.second != null && !downloads[1].isCompleted) {
+                    coroutineContext.ensureActive()
+                    val (index, file) = priority
+                    done[index] = file
+                    onUpdate(done.toList())
+                    index
+                } else null
+            } else null
+
+            val results = downloads.awaitAll()
+            results.forEach { (index, file) -> done[index] = file }
+            attempted += results.size
+            failedSoFar += results.count { (_, file) -> file == null }
+
+            results.mapNotNull { (index, file) ->
+                if (file != null) hostOf(recovery[index].imageUrl) else null
+            }.toSet().forEach { hostFailures.remove(it) }
+
+            if (shownEarly == null || results.any { (index, file) -> index != shownEarly && file != null }) {
+                onUpdate(done.toList())
+            }
 
             val dead = hostFailures.entries
                 .firstOrNull { it.value >= HOST_CONNECT_FAILURE_LIMIT }
