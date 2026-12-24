@@ -1,5 +1,7 @@
 package com.mangareader.app
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import eu.kanade.tachiyomi.network.HttpException
@@ -8,10 +10,13 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -24,6 +29,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Collections
 import java.util.UUID
@@ -71,6 +77,11 @@ class TachiyomiPageLoaderDeviceTest {
         val imageRequests: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val imageDelayMs = AtomicInteger(0)
         var onImage: () -> Unit = {}
+        var beforeImage: suspend (Int) -> Unit = {}
+        var imageBytes: (Int) -> ByteArray = { index ->
+            byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) +
+                ByteArray(256) { index.toByte() }
+        }
 
         override suspend fun getPageList(chapter: SChapter): List<Page> = pageList(pageListCalls.incrementAndGet())
 
@@ -81,13 +92,14 @@ class TachiyomiPageLoaderDeviceTest {
             val url = page.imageUrl!!
             imageRequests += url
             onImage()
+            val index = url.substringAfterLast('/').substringBefore('.').toInt()
+            beforeImage(index)
             delay(imageDelayMs.get().toLong())
             val code = image(url)
             if (code != 200) throw HttpException(code)
-            val index = url.substringAfterLast('/').substringBefore('.').toInt()
             val request = Request.Builder().url(url).header("Referer", baseUrl).build()
             return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a).plus(ByteArray(256) { index.toByte() }).toResponseBody())
+                .body(imageBytes(index).toResponseBody())
                 .build()
         }
 
@@ -122,6 +134,124 @@ class TachiyomiPageLoaderDeviceTest {
     }
 
     private fun key(chapter: Chapter) = ReaderPageCache.keyFor(chapter.id)
+
+    private fun pageColor(index: Int): Int = 0xff000000.toInt() or index
+
+    private fun decodablePng(index: Int): ByteArray = ByteArrayOutputStream().use { stream ->
+        val pixel = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        try {
+            pixel.eraseColor(pageColor(index))
+            check(pixel.compress(Bitmap.CompressFormat.PNG, 100, stream))
+            stream.toByteArray()
+        } finally {
+            pixel.recycle()
+        }
+    }
+
+    private fun assertPageImage(index: Int, file: File?) {
+        val pixel = checkNotNull(BitmapFactory.decodeFile(checkNotNull(file).absolutePath))
+        try {
+            assertEquals("image in slot $index", pageColor(index), pixel.getPixel(0, 0))
+        } finally {
+            pixel.recycle()
+        }
+    }
+
+    @Test fun openingPageArrivesBeforeItsBatchPartner() = assertOpeningPageArrivesEarly(startAt = 0)
+
+    @Test fun resumedPageArrivesBeforeItsBatchPartner() = assertOpeningPageArrivesEarly(startAt = 2)
+
+    private fun assertOpeningPageArrivesEarly(startAt: Int) = runBlocking {
+        val siblingEntered = CompletableDeferred<Unit>()
+        val releaseSibling = CompletableDeferred<Unit>()
+        val earlyUpdate = CompletableDeferred<List<File?>>()
+        val source = FakeSource().apply {
+            pageList = { direct(4, 1) }
+            imageBytes = ::decodablePng
+            beforeImage = { index ->
+                if (index == startAt + 1) {
+                    siblingEntered.complete(Unit)
+                    releaseSibling.await()
+                }
+            }
+        }
+        val snapshots = mutableListOf<List<File?>>()
+        val loader = TachiyomiPageLoader(source, context)
+        val load = async {
+            loader.loadPagesProgressively(chapter(), persist = false, startAt = startAt) { pages ->
+                snapshots += pages
+                if (pages[startAt] != null) earlyUpdate.complete(pages)
+            }
+        }
+        val early = withTimeout(5_000) {
+            siblingEntered.await()
+            earlyUpdate.await()
+        }
+        assertEquals(4, early.size)
+        assertEquals(listOf(startAt), early.indices.filter { early[it] != null })
+        assertPageImage(startAt, early[startAt])
+        assertEquals(2, source.imageRequests.size)
+        assertTrue("load must still be waiting for the sibling", load.isActive)
+        releaseSibling.complete(Unit)
+        load.await()
+
+        assertEquals(listOf(0, 1, 2, 4), snapshots.map { pages -> pages.count { it != null } })
+        snapshots.last().forEachIndexed(::assertPageImage)
+        assertEquals((0..3).toList(), source.imageRequests.map { it.substringAfterLast('/').substringBefore('.').toInt() }.sorted())
+        assertEquals(1, source.pageListCalls.get())
+    }
+
+    @Test fun cancellingAfterTheEarlyUpdateDoesNotDeliverAnotherSnapshot() = runBlocking {
+        val siblingEntered = CompletableDeferred<Unit>()
+        val releaseSibling = CompletableDeferred<Unit>()
+        val earlyUpdate = CompletableDeferred<Unit>()
+        val source = FakeSource().apply {
+            pageList = { direct(2, 1) }
+            beforeImage = { index ->
+                if (index == 1) {
+                    siblingEntered.complete(Unit)
+                    releaseSibling.await()
+                }
+            }
+        }
+        val snapshots = mutableListOf<List<File?>>()
+        val chapter = chapter()
+        val load = async {
+            TachiyomiPageLoader(source, context).loadPagesProgressively(chapter, false, 0) { pages ->
+                snapshots += pages
+                if (pages[0] != null) earlyUpdate.complete(Unit)
+            }
+        }
+        withTimeout(5_000) {
+            siblingEntered.await()
+            earlyUpdate.await()
+            load.cancelAndJoin()
+        }
+        releaseSibling.complete(Unit)
+        assertEquals(listOf(0, 1), snapshots.map { pages -> pages.count { it != null } })
+        assertNull(snapshots.last()[1])
+        assertEquals(0, ReaderPageCache.leases.count(key(chapter)))
+    }
+
+    @Test fun aFailedBatchPartnerKeepsItsRetryWithoutRepeatingTheEarlySnapshot() = runBlocking {
+        val earlyUpdate = CompletableDeferred<Unit>()
+        val source = FakeSource().apply {
+            pageList = { direct(2, 1) }
+            beforeImage = { index -> if (index == 1) earlyUpdate.await() }
+            image = { url -> if ("/c/1.png" in url) 404 else 200 }
+        }
+        val snapshots = mutableListOf<List<File?>>()
+        withTimeout(5_000) {
+            TachiyomiPageLoader(source, context).loadPagesProgressively(chapter(), false, 0) { pages ->
+                snapshots += pages
+                if (pages[0] != null) earlyUpdate.complete(Unit)
+            }
+        }
+        assertEquals(listOf(0, 1), snapshots.map { pages -> pages.count { it != null } })
+        assertNull(snapshots.last()[1])
+        assertEquals(2, source.imageRequests.count { "/c/1.png" in it })
+        assertEquals(1, source.imageRequests.count { "/c/0.png" in it })
+    }
 
     @Test fun aReaderLoadHoldsItsCacheLeaseOnlyWhileItRuns() {
         val source = FakeSource().apply { pageList = { direct(3, 1) } }
