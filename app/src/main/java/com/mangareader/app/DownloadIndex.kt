@@ -150,7 +150,9 @@ object DownloadIndex {
 
     internal fun listIndexed(context: Context, scan: DownloadIndexScan): List<DownloadedSeries> {
         val records = DownloadIndexStorage.readForRecovery(context.applicationContext)
-        scan.phase("Checking indexed chapters", indexedChapterIds(records).size)
+        val ids = indexedChapterIds(records)
+        scan.phase("Checking indexed chapters", ids.size)
+        scan.expect(ids)
         val valid = verifiedIndexedDownloadRecords(records, scan::isComplete).distinctBy { it.chapterId }
         return groupDownloadedRecordsWithEvidence(valid, scan::detailsOf)
     }
