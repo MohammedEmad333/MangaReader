@@ -34,8 +34,8 @@ android {
         // versionCode has to keep increasing or Android refuses the APK as an
         // upgrade - the installed build is replaced in place, so a repeat or a
         // decrease silently leaves the old one on the phone.
-        versionCode = 353
-        versionName = "0.353"
+        versionCode = 354
+        versionName = "0.354"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // User-visible diagnostics (e.g. the cover-failure overlay that tells
         // a 403 from a missing cover). Separate from BuildConfig.DEBUG so the
@@ -293,6 +293,8 @@ dependencies {
     // library sorts. Nothing here ships in the APK; it's the debug unit-test
     // classpath only.
     testImplementation("junit:junit:4.13.2")
+    // Real HTTP server for the cover Referer retry. Nothing here ships in the APK.
+    testImplementation("com.squareup.okhttp3:mockwebserver3")
 
     // Device-backed regression tests: real SharedPreferences/ContentResolver,
     // and Compose pager rendering on an Android emulator.

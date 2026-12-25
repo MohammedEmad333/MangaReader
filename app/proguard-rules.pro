@@ -191,6 +191,10 @@
 # the entry point, and the implementation lives under com.squareup.zstd.
 -keep class com.squareup.zstd.** { *; }
 
+# QuickJs is called only by extensions, and its .so looks its classes up by name.
+-keep class app.cash.quickjs.** { *; }
+-keep interface app.cash.quickjs.** { *; }
+
 -keep class org.jsoup.** { *; }
 -keep interface org.jsoup.** { *; }
 

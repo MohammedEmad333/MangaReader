@@ -15,6 +15,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 internal class TachiyomiModelMapper(
     private val delegate: CatalogueSource,
 ) {
+    private val coverReferer: String? by lazy {
+        runCatching { (delegate as? HttpSource)?.headers?.get("Referer") }.getOrNull()
+    }
+
     fun urlFromId(id: String): String? {
         val prefix = "${delegate.id}:"
         if (!id.startsWith(prefix)) return null
@@ -47,7 +51,9 @@ internal class TachiyomiModelMapper(
 
     fun toSeriesPage(page: MangasPage): SeriesPage =
         SeriesPage(
-            series = page.mangas.map(::toSeries),
+            series = page.mangas.map(::toSeries).also { listed ->
+                listed.forEach { CoverHeaders.remember(it.cover as? String, coverReferer) }
+            },
             hasNext = page.hasNextPage
         )
 

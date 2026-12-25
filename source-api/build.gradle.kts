@@ -77,6 +77,10 @@ dependencies {
     // we use, it is one an extension names.
     api(libs.okhttp.zstd)
     api(libs.okhttp.doh)
+    // app.cash.quickjs.QuickJs. Video extensions run a host's own script with it
+    // to unlock the stream address. Nothing in this app calls it, but Aniyomi and
+    // Mihon provide it, so extensions expect it from the host.
+    api("app.cash.quickjs:quickjs-android:0.9.2")
     implementation("com.squareup.okio:okio:3.18.2")
 
     // 1.9.0 in lockstep with :app — see the long note there. Short version:
@@ -99,5 +103,4 @@ dependencies {
     // Real HTTP and HTTPS servers for the redirect-downgrade tests.
     testImplementation("com.squareup.okhttp3:mockwebserver3")
     testImplementation("com.squareup.okhttp3:okhttp-tls")
-    // quickjs dropped along with JavaScriptEngine.kt
 }

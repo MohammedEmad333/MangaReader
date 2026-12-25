@@ -4,6 +4,7 @@ import android.content.Context
 import eu.kanade.tachiyomi.source.online.HttpSource
 import okhttp3.Headers
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 
 /**
@@ -40,8 +41,12 @@ import okhttp3.Response
  * `example.com`, and a source at `www.example.com` matches a cover on
  * `example.com` — which is deliberately not a public-suffix lookup. The failure
  * mode of being too loose here is sending a Referer a site didn't need; the
- * failure mode of being too tight is the bug. Note this cannot help a source
- * whose covers live on an unrelated domain — those need the source in scope.
+ * failure mode of being too tight is the bug.
+ *
+ * A source whose covers live on an unrelated domain is matched by memory
+ * instead: [remember] notes which source listed a cover, and the library
+ * supplies the same pairing after a restart. Such a host is a third party, so
+ * it receives only the `Referer`, and only after refusing the bare request.
  *
  * Everything is wrapped so a lookup failure can never break image loading: the
  * worst case is the bare request that is already today's behaviour.
@@ -51,6 +56,39 @@ object CoverHeaders {
     /** host of an `HttpSource.baseUrl` → that source's headers. */
     @Volatile
     private var byHost: Map<String, Headers>? = null
+
+    /** Image host on an unrelated domain → the Referer of the source that used it. */
+    private val refererByHost = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Notes the source behind a cover. First one wins; both would be accepted. */
+    internal fun remember(coverUrl: String?, referer: String?) {
+        if (referer.isNullOrBlank()) return
+        val host = coverHost(coverUrl) ?: return
+        refererByHost.putIfAbsent(host, referer)
+    }
+
+    internal fun rememberedReferer(host: String): String? = refererByHost[host]
+
+    /**
+     * Retries only a refused cover. A host that already serves the bare request
+     * never sees a Referer, which might be the wrong one on a shared CDN.
+     */
+    internal fun proceedWithRememberedReferer(chain: Interceptor.Chain, request: Request): Response {
+        val response = chain.proceed(request)
+        if (response.code != 403 || request.header("Referer") != null) return response
+        val referer = rememberedReferer(request.url.host.lowercase()) ?: return response
+        response.close()
+        return chain.proceed(request.newBuilder().header("Referer", referer).build())
+    }
+
+    /** Called for every listed cover, so it avoids building a full URL. */
+    internal fun coverHost(url: String?): String? {
+        if (url == null || !url.startsWith("http", ignoreCase = true)) return null
+        val start = url.indexOf("://").takeIf { it > 0 }?.plus(3) ?: return null
+        val end = url.indexOfAny(charArrayOf('/', '?', '#'), start).let { if (it < 0) url.length else it }
+        return url.substring(start, end).substringAfterLast('@').substringBefore(':')
+            .lowercase().takeIf { it.isNotBlank() }
+    }
 
     /**
      * Built once and reused. Populating it calls [SourceManager.listAllSources],
@@ -62,9 +100,11 @@ object CoverHeaders {
         byHost?.let { return it }
         val built = runCatching {
             val map = HashMap<String, Headers>()
+            val refererById = HashMap<String, String>()
             SourceManager.listAllSources(context).forEach { src ->
                 val http = (src as? TachiyomiSourceAdapter)
                     ?.catalogueSource as? HttpSource ?: return@forEach
+                runCatching { http.headers["Referer"] }.getOrNull()?.let { refererById[src.id] = it }
                 val host = runCatching {
                     java.net.URI(http.baseUrl).host
                 }.getOrNull()?.lowercase().orEmpty()
@@ -72,6 +112,7 @@ object CoverHeaders {
                     map[host] = http.headers
                 }
             }
+            Library.list(context).forEach { remember(it.cover, refererById[it.sourceId]) }
             map
         }.getOrDefault(emptyMap())
         byHost = built
@@ -120,6 +161,7 @@ object CoverHeaders {
             if (changed) builder.build() else null
         }.getOrNull()
 
-        chain.proceed(patched ?: request)
+        if (patched != null) chain.proceed(patched)
+        else proceedWithRememberedReferer(chain, request)
     }
 }
