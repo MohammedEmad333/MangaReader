@@ -6,6 +6,7 @@ import java.io.IOException
 internal object DownloadIndexBuilder {
     // Reopen the old one-shot gate once for the multi-root recovery policy.
     private const val RECOVERY_DONE = "download_index_recovered_v3"
+    private const val LIBRARY_BATCH = 64
 
     fun build(
         context: Context,
@@ -32,7 +33,9 @@ internal object DownloadIndexBuilder {
         Downloads.invalidateCompletion(invalidateIndex = false)
         scan.pathsChanged()
 
-        scan.phase("Verifying saved chapter records", indexedChapterIds(stored).size)
+        val storedIds = indexedChapterIds(stored)
+        scan.phase("Verifying saved chapter records", storedIds.size)
+        scan.expect(storedIds)
         val live = verifiedIndexedDownloadRecords(stored, scan::isComplete)
             .distinctBy { it.chapterId }
         val known = live.map { it.chapterId }.toMutableSet()
@@ -47,6 +50,7 @@ internal object DownloadIndexBuilder {
         // was populated reliably.
         val additionalIds = DownloadPaths.knownChapterIds(context) - known
         scan.phase("Checking additional saved paths", additionalIds.size)
+        scan.expect(additionalIds)
         additionalIds.forEach { chapterId ->
             if (!scan.isComplete(chapterId)) return@forEach
             val identity = DownloadPaths.recoverIdentity(context, chapterId)
@@ -84,28 +88,33 @@ internal object DownloadIndexBuilder {
             val candidates = mutableListOf<DownloadIndexRecord>()
             val library = Library.list(context)
             scan.phase("Matching library metadata", library.size)
-            for ((index, entry) in library.withIndex()) {
+            // Read a few cached chapter lists at once, but judge them in library
+            // order so the result does not depend on which finished first.
+            var matched = 0
+            for (entries in library.chunked(LIBRARY_BATCH)) {
                 ensureCurrent()
-                for (chapter in ChapterCache.load(context, entry.sourceId, entry.seriesId)) {
-                    if (chapter.id.isBlank()) continue
-                    // A current alias alone is not independent evidence of the
-                    // old folder's source/series ownership.
-                    val id = chapter.id
-                    if (id in known) continue
-                    if (id !in unresolvedComplete &&
-                        (legacyHashes.isEmpty() || offlineKey(id) !in legacyHashes)) continue
-                    candidates += DownloadIndexRecord(
-                        chapterId = id,
-                        chapterName = chapter.name,
-                        sourceId = entry.sourceId,
-                        seriesId = entry.seriesId,
-                        title = entry.title,
-                        cover = entry.cover,
-                    )
+                val lists = readInParallel(entries) { ChapterCache.load(context, it.sourceId, it.seriesId) }
+                for ((entry, chapters) in entries.zip(lists)) {
+                    for (chapter in chapters) {
+                        if (chapter.id.isBlank()) continue
+                        // A current alias alone is not independent evidence of the
+                        // old folder's source/series ownership.
+                        val id = chapter.id
+                        if (id in known) continue
+                        if (id !in unresolvedComplete &&
+                            (legacyHashes.isEmpty() || offlineKey(id) !in legacyHashes)) continue
+                        candidates += DownloadIndexRecord(
+                            chapterId = id,
+                            chapterName = chapter.name,
+                            sourceId = entry.sourceId,
+                            seriesId = entry.seriesId,
+                            title = entry.title,
+                            cover = entry.cover,
+                        )
+                    }
                 }
-                if (index == 0 || (index + 1) % 10 == 0 || index + 1 == library.size) {
-                    scan.report("Matching library metadata", index + 1, library.size)
-                }
+                matched += entries.size
+                scan.report("Matching library metadata", matched, library.size)
             }
             val owners = uniqueCachedDownloadOwners(candidates)
             scan.phase("Verifying recovered identities", owners.size)

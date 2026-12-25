@@ -75,4 +75,58 @@ class DownloadIndexScanTest {
             base.deleteRecursively()
         }
     }
+
+    @Test fun expectedChaptersAreInspectedOnceTogetherWithUnchangedResults() {
+        val base = Files.createTempDirectory("index-ahead").toFile()
+        try {
+            val ids = (0 until 50).map { "c$it" }
+            ids.forEach { File(base, it).mkdirs() }
+            val calls = java.util.concurrent.ConcurrentHashMap<String, Int>()
+            val active = java.util.concurrent.atomic.AtomicInteger()
+            val peak = java.util.concurrent.atomic.AtomicInteger()
+            val events = mutableListOf<DownloadScanProgress>()
+            val scan = DownloadIndexScan(
+                directoryFor = { File(base, it) },
+                inspectDirectory = { dir ->
+                    peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
+                    calls.merge(dir.name, 1, Int::plus)
+                    Thread.sleep(5)
+                    active.decrementAndGet()
+                    IndexedChapterInspection(dir.name != "c7", 3)
+                },
+                reportProgress = { events += it },
+            )
+            scan.phase("Checking", ids.size)
+            scan.expect(ids)
+            assertEquals(ids - "c7", ids.filter(scan::isComplete))
+            scan.phase("Again", ids.size)
+            scan.expect(ids)
+            assertEquals(ids - "c7", ids.filter(scan::isComplete))
+            assertEquals(ids.toSet(), calls.keys.toSet())
+            assertTrue(calls.values.all { it == 1 })
+            assertTrue(peak.get() in 2..4)
+            assertEquals(50, events.last().checked)
+        } finally {
+            base.deleteRecursively()
+        }
+    }
+
+    @Test fun cancelledScanStopsBeforeReadingEveryExpectedChapter() {
+        val base = Files.createTempDirectory("index-cancel").toFile()
+        try {
+            val ids = (0 until 200).map { "c$it" }
+            val inspected = java.util.concurrent.atomic.AtomicInteger()
+            val scan = DownloadIndexScan(
+                directoryFor = { File(base, it) },
+                inspectDirectory = { inspected.incrementAndGet(); IndexedChapterInspection(true, 1) },
+                checkpoint = { if (inspected.get() >= 20) throw java.util.concurrent.CancellationException() },
+            )
+            scan.expect(ids)
+            assertTrue(runCatching { ids.forEach { scan.isComplete(it) } }.exceptionOrNull()
+                is java.util.concurrent.CancellationException)
+            assertTrue(inspected.get() < 40)
+        } finally {
+            base.deleteRecursively()
+        }
+    }
 }

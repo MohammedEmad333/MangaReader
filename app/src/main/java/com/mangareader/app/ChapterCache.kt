@@ -137,13 +137,14 @@ object ChapterCache {
     fun load(context: Context, sourceId: String, seriesId: String): List<Chapter> = runCatching {
         if (sourceId.isBlank() || seriesId.isBlank()) return emptyList()
         val scoped = fileFor(context, sourceId, seriesId)
-        val file = when {
-            scoped.exists() || File(scoped.path + ".bak").exists() -> scoped
-            canReadLegacyChapterCache(Library.list(context), sourceId, seriesId) ->
-                legacyFileFor(context, seriesId)
-            else -> return emptyList()
+        fun File.saved() = exists() || File(path + ".bak").exists()
+        val file = if (scoped.saved()) scoped else {
+            // Look for the old file first: the ownership check reads the whole
+            // library, and most series without a cached list have neither file.
+            legacyFileFor(context, seriesId).takeIf {
+                it.saved() && canReadLegacyChapterCache(Library.list(context), sourceId, seriesId)
+            } ?: return emptyList()
         }
-        if (!file.exists() && !File(file.path + ".bak").exists()) return emptyList()
         val arr = JSONArray(
             AtomicFile(file).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
         )
