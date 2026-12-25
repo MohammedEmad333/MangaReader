@@ -180,8 +180,12 @@ internal fun BrowseSourcesPage(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            "No sources yet. Add a local folder, or install " +
-                                "extensions from the Extensions tab.",
+                            if (sourcesViewIsActive(query, pinnedOnly, mediaFilter)) {
+                                "No sources match your search and filters."
+                            } else {
+                                "No sources yet. Add a local folder, or install " +
+                                    "extensions from the Extensions tab."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
